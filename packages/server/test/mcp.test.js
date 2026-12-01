@@ -993,7 +993,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
   const heart = {
     assembly: 'GRCh38', assay_title: 'intact Hi-C', biosample_term_name: 'heart left ventricle', biosample_classification: 'tissue',
     biosample_organ_slims: ['heart'], simple_biosample_summary: 'heart left ventricle tissue male adult (51 years)',
-    lab: '/labs/erez-aiden/', dataset: '/experiments/ENCSR000HRT/', dataset_accession: 'ENCSR000HRT', biological_replicates: [1],
+    lab: '/labs/erez-aiden/', lab_title: 'Erez Aiden, BCM', dataset: '/experiments/ENCSR000HRT/', dataset_accession: 'ENCSR000HRT', biological_replicates: [1],
   };
   const file = (accession, extension, more) => ({
     '@id': `/files/${accession}/`, accession, href: `/files/${accession}/@@download/${accession}.${extension}`,
@@ -1047,7 +1047,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
     expect(summary).toBe([
       '1 of 1 released ENCODE Hi-C experiments (organ "heart"; ENCODE clone snapshot 2026-11-06):',
       '',
-      '1. ENCSR000HRT — intact Hi-C — heart left ventricle tissue male adult (51 years) [tissue; GRCh38; erez-aiden]',
+      '1. ENCSR000HRT — intact Hi-C — heart left ventricle tissue male adult (51 years) [tissue; GRCh38; Erez Aiden, BCM]',
       `   map: mapping quality thresholded contact matrix (GRCh38, rep 1 27.8 GB) ${S3}/ENCFF002MQ.hic`,
       `   map: contact matrix (GRCh38, rep 1 31.4 GB) ${PORTAL}/files/ENCFF001CM/@@download/ENCFF001CM.hic`,
       '   tracks (2, urls in the JSON): bedpe: loops; bigWig: genome compartments',
@@ -1172,9 +1172,9 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
       '2 of 12 File hits on the ENCODE portal',
       'From the ENCODE clone, snapshot 2026-11-06; File links are direct S3 links',
       '',
-      '- ENCFF009BW — bigWig fold change over control — TF ChIP-seq — heart left ventricle tissue male adult (51 years) — target CTCF — GRCh38 — erez-aiden',
+      '- ENCFF009BW — bigWig fold change over control — TF ChIP-seq — heart left ventricle tissue male adult (51 years) — target CTCF — GRCh38 — Erez Aiden, BCM',
       `  ${S3}/ENCFF009BW.bigWig`,
-      '- ENCFF010NS — hic contact matrix — intact Hi-C — heart left ventricle tissue male adult (51 years) — GRCh38 — erez-aiden',
+      '- ENCFF010NS — hic contact matrix — intact Hi-C — heart left ventricle tissue male adult (51 years) — GRCh38 — Erez Aiden, BCM',
       `  ${PORTAL}/files/ENCFF001CM/@@download/ENCFF001CM.hic`,
       '',
       'Facets (narrow with filters):',
@@ -1190,6 +1190,19 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
 
     expect(cloneCalls(fetchSpy)[0][0].searchParams.get('type')).toBe('Experiment');
     expect(text(result)).toContain(`- ENCSR000CTC — TF ChIP-seq — heart left ventricle — target CTCF — michael-snyder\n  ${PORTAL}/experiments/ENCSR000CTC/`);
+  });
+
+  it('search_encode for File hits names the biosample in front of a summary that leaves it out, or alone when there is none', async () => {
+    const hits = page([
+      file('ENCFF020GM', 'hic', { biosample_term_name: 'GM12878', simple_biosample_summary: undefined, lab_title: undefined }),
+      file('ENCFF021HT', 'hic', { biosample_term_name: 'heart', simple_biosample_summary: 'female adult (51 years)' }),
+    ]);
+    mockFetch({ clone: () => json(hits) });
+
+    const result = await callKeyed(await newSession(), 'search_encode', { type: 'File', filters: { file_format: 'hic' } });
+
+    expect(text(result)).toContain('— GM12878 — GRCh38 — erez-aiden\n'); // and, with no lab title, the end of the lab's path
+    expect(text(result)).toContain('— heart female adult (51 years) — GRCh38 — Erez Aiden, BCM\n');
   });
 
   it.each([

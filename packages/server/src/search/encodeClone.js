@@ -22,7 +22,7 @@ const UNAVAILABLE = { ok: false, unavailable: true };
 export const CLONE_FILTERS = new Set([
   'status', 'accession', 'assembly', 'file_format', 'file_type', 'output_type', 'output_category', 'assay_title',
   'assay_term_name', 'biosample_term_name', 'biosample_classification', 'biosample_organ_slims', 'biosample_summary',
-  'simple_biosample_summary', 'target_label', 'dataset', 'dataset_accession', 'lab', 'biological_replicates',
+  'simple_biosample_summary', 'target_label', 'dataset', 'dataset_accession', 'lab', 'lab_title', 'biological_replicates',
   'technical_replicates', 'file_size', 'preferred_default', 'href', 's3_url'
 ]);
 
@@ -105,13 +105,24 @@ export function createEncodeClone({ url, key } = {}) {
 
 const first = (value) => (Array.isArray(value) ? value[0] : value);
 const list = (value) => [].concat(value ?? []);
-/** "/labs/erez-aiden/" → "erez-aiden": the clone has the lab's path, not its title. */
-const labName = (lab) => first(lab)?.split('/').filter(Boolean).pop();
+/** The lab's title, or, from a snapshot published before titles were, the end of its path: "/labs/erez-aiden/" → "erez-aiden". */
+const labName = (row) => first(row.lab_title) || first(row.lab)?.split('/').filter(Boolean).pop();
+
+/**
+ * A File's biosample in words. `simple_biosample_summary` leaves the biosample's name out
+ * ("female adult (51 years)") and is empty for most cell lines, so the name goes in front.
+ */
+function biosampleSummary(row) {
+  const name = first(row.biosample_term_name);
+  const simple = first(row.simple_biosample_summary);
+  if (!simple) return name;
+  return name && !simple.includes(name) ? `${name} ${simple}` : simple;
+}
 
 const HIC_FILE_FIELDS = [
   'accession', 'file_format', 'output_type', 'assembly', 'assay_title', 'biosample_term_name', 'biosample_classification',
-  'biosample_organ_slims', 'simple_biosample_summary', 'lab', 'dataset', 'dataset_accession', 'biological_replicates',
-  'file_size', 'href', 's3_url'
+  'biosample_organ_slims', 'simple_biosample_summary', 'lab', 'lab_title', 'dataset', 'dataset_accession',
+  'biological_replicates', 'file_size', 'href', 's3_url'
 ];
 
 /** A clone File row as the portal's embedded file, which `shapeExperiment` reads. */
@@ -179,14 +190,14 @@ export async function hicExperimentsFromClone(clone, { biosample, assay, classif
   const experiments = shown.map(([accession, { first: row, files }]) => shapeExperiment({
     accession,
     assay_title: first(row.assay_title),
-    biosample_summary: first(row.simple_biosample_summary),
+    biosample_summary: biosampleSummary(row),
     biosample_ontology: {
       term_name: first(row.biosample_term_name),
       classification: first(row.biosample_classification),
       organ_slims: list(row.biosample_organ_slims)
     },
     assembly: [...new Set(files.filter((f) => first(f.file_format) === 'hic').map((f) => first(f.assembly)).filter(Boolean))],
-    lab: { title: labName(row.lab) },
+    lab: { title: labName(row) },
     files: files.map(portalFile)
   }));
 
@@ -214,9 +225,9 @@ export async function encodeSearchFromClone(clone, { type = 'Experiment', search
     // The fields the formatter reads under their portal names.
     hits: found.hits.map((row) => ({
       ...row,
-      biosample_summary: row.biosample_summary ?? row.simple_biosample_summary,
+      biosample_summary: row.biosample_summary ?? biosampleSummary(row),
       target: row.target_label ? { label: list(row.target_label).join(', ') } : undefined,
-      lab: row.lab ? { title: labName(row.lab) } : undefined
+      lab: row.lab ? { title: labName(row) } : undefined
     })),
     facets: [],
     url: `From the ENCODE clone, snapshot ${found.snapshot ?? 'of unknown date'}; File links are direct S3 links`
