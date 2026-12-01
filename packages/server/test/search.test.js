@@ -12,6 +12,7 @@ import fourdnTsv from './fixtures/4dn-hic.txt?raw';
 import { expandQuery } from '../src/search/queryExpander.js';
 import { filterMaps } from '../src/search/mapFilter.js';
 import { formatSearchResults, formatSearchResultsJSON } from '../src/search/resultFormatter.js';
+import { encodeSearchFromClone } from '../src/search/encodeClone.js';
 
 const maps = [
   { source: '4dn', name: 'GM12878 in situ Hi-C', url: 'https://example.org/gm12878.hic',
@@ -100,5 +101,52 @@ describe('the igv-data catalogs', () => {
   test('parsed catalog rows are searchable by column values, best match first', async () => {
     const { maps } = await parseFixture('encode', encodeTsv);
     expect(filterMaps(maps, 'HMEC')[0].metadata.Accession).toBe('ENCFF706SFK');
+  });
+});
+
+describe('encodeSearchFromClone filter names', () => {
+  const hit = { accession: 'ENCSR000DZN', lab: '/labs/michael-snyder/' };
+  const cloneFinding = () => ({ search: vi.fn(async () => ({ ok: true, hits: [hit], total: 1, snapshot: '2026-11-06' })) });
+  const DOTTED = [
+    ['biosample_ontology.term_name', 'biosample_term_name'],
+    ['biosample_ontology.classification', 'biosample_classification'],
+    ['biosample_ontology.organ_slims', 'biosample_organ_slims'],
+    ['target.label', 'target_label'],
+    ['lab.title', 'lab_title'],
+  ];
+
+  test.each(DOTTED)('the portal name %s reaches the clone as %s, one value or a list', async (dotted, flat) => {
+    for (const value of ['one', ['one', 'two']]) {
+      const clone = cloneFinding();
+
+      const found = await encodeSearchFromClone(clone, { type: 'File', filters: { [dotted]: value } });
+
+      expect(found.total).toBe(1);
+      expect(clone.search).toHaveBeenCalledWith({ type: 'File', searchTerm: undefined, [flat]: value, limit: 20 });
+    }
+  });
+
+  test('portal names, the clone\'s own names and names both share go to the clone together', async () => {
+    const clone = cloneFinding();
+
+    await encodeSearchFromClone(clone, {
+      type: 'Experiment', searchTerm: 'heart', limit: 5,
+      filters: { 'target.label': ['CTCF', 'POLR2A'], biosample_term_name: 'K562', assay_title: 'TF ChIP-seq', dataset: '/experiments/ENCSR000AKO/' }
+    });
+
+    expect(clone.search).toHaveBeenCalledWith({
+      type: 'Experiment', searchTerm: 'heart', limit: 5,
+      target_label: ['CTCF', 'POLR2A'], biosample_term_name: 'K562', assay_title: 'TF ChIP-seq', dataset: '/experiments/ENCSR000AKO/'
+    });
+  });
+
+  test.each([
+    ['one field under both its portal name and the clone\'s', { 'target.label': 'CTCF', target_label: 'POLR2A' }],
+    ['a name that is neither the clone\'s nor a known portal name', { assay_title: 'TF ChIP-seq', 'replicates.library.biosample.donor.organism.scientific_name': 'Homo sapiens' }],
+  ])('%s is not a search for the clone: null, and the clone is not asked', async (_, filters) => {
+    const clone = cloneFinding();
+
+    expect(await encodeSearchFromClone(clone, { filters })).toBeNull();
+    expect(clone.search).not.toHaveBeenCalled();
   });
 });

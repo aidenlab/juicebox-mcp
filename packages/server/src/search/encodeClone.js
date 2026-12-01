@@ -209,16 +209,43 @@ export async function hicExperimentsFromClone(clone, { biosample, assay, classif
 }
 
 /**
+ * The portal's dotted facet names, which `search_encode` tells the model to use, and the
+ * clone's flat name for the same thing. Each pair was compared on 2026-12-01, for Experiment
+ * and File searches: the same hit counts from the portal and the clone, a list value meaning
+ * OR on both. `dataset` needs no entry: the clone takes the portal's "/experiments/ENCSR…/".
+ */
+const PORTAL_FILTERS = new Map([
+  ['biosample_ontology.term_name', 'biosample_term_name'],
+  ['biosample_ontology.classification', 'biosample_classification'],
+  ['biosample_ontology.organ_slims', 'biosample_organ_slims'],
+  ['target.label', 'target_label'],
+  ['lab.title', 'lab_title']
+]);
+
+/** `filters` under the clone's names, or null when a name is not the clone's or one field is given under both of its names. */
+function cloneFilters(filters) {
+  const named = {};
+  for (const [name, value] of Object.entries(filters)) {
+    const flat = PORTAL_FILTERS.get(name) ?? name;
+    if (!CLONE_FILTERS.has(flat) || flat in named) return null;
+    named[flat] = value;
+  }
+  return named;
+}
+
+/**
  * `encodeSearch` (encodePortal.js) answered by the clone, for the searches it can express:
- * File or Experiment, and only filters it knows. Same result shape, without facets, File
- * hits carrying `s3_url`. Resolves null when the search is not one for the clone, the
- * clone is unavailable, or it finds nothing: the caller then asks the portal.
+ * File or Experiment, and only filters it knows, under its own names or the portal's
+ * (`PORTAL_FILTERS`). Same result shape, without facets, File hits carrying `s3_url`.
+ * Resolves null when the search is not one for the clone, the clone is unavailable, or it
+ * finds nothing: the caller then asks the portal.
  */
 export async function encodeSearchFromClone(clone, { type = 'Experiment', searchTerm, filters = {}, limit = 20 }) {
   if (type !== 'File' && type !== 'Experiment') return null;
-  if (!Object.keys(filters).every((name) => CLONE_FILTERS.has(name))) return null;
+  const named = cloneFilters(filters);
+  if (!named) return null;
 
-  const found = await clone.search({ type, searchTerm, ...filters, limit });
+  const found = await clone.search({ type, searchTerm, ...named, limit });
   if (!found.ok || found.hits.length === 0) return null;
   return {
     total: found.total,

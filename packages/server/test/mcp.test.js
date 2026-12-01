@@ -825,7 +825,9 @@ describe('ENCODE portal search (search_encode_hic, search_encode)', () => {
     expect(q.get('assembly')).toBe('GRCh38');
     expect(q.getAll('field')).toEqual(expect.arrayContaining(['files.href', 'files.file_format', 'files.output_type', 'files.status']));
     expect(init.headers['user-agent']).toMatch(/Juicebox-MCP/);
-    expect(init.headers['user-agent']).not.toMatch(/Chrome|Safari/); // a spoofed browser UA gets 502 from the portal's WAF
+    // The portal's WAF answers a browser's User-Agent, or any that starts "Mozilla", with a CAPTCHA (405).
+    expect(init.headers['user-agent']).not.toMatch(/Chrome|Safari/);
+    expect(init.headers['user-agent']).not.toMatch(/^Mozilla/);
   });
 
   it('search_encode_hic lists released maps (MAPQ-thresholded first) and loadable track files, and drops experiments without released maps', async () => {
@@ -893,6 +895,17 @@ describe('ENCODE portal search (search_encode_hic, search_encode)', () => {
 
     expect(result.isError).toBe(true);
     expect(text(result)).toMatch(/^Error searching the ENCODE portal: ENCODE portal answered 502 for https:\/\/www\.encodeproject\.org\/search\/\?/);
+  });
+
+  it('a refusal by the portal\'s WAF is a tool error naming the status and what the WAF did', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('<html>Human Verification</html>', {
+      status: 405, headers: { 'content-type': 'text/html', 'x-amzn-waf-action': 'captcha' }
+    }));
+
+    const result = await callTool(await newSession(), 'search_encode', { filters: { 'target.label': 'CTCF' } });
+
+    expect(result.isError).toBe(true);
+    expect(text(result)).toMatch(/^Error searching the ENCODE portal: ENCODE portal answered 405 \(WAF captcha\) for https:\/\/www\.encodeproject\.org\/search\/\?/);
   });
 
   it('search_encode passes facet filters through verbatim (a list repeats the key) and lists hits with links and facets', async () => {
@@ -1205,8 +1218,26 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
     expect(text(result)).toContain('— heart female adult (51 years) — GRCh38 — Erez Aiden, BCM\n');
   });
 
+  it('search_encode with the portal\'s dotted filter names asks the clone under its own names, and never the portal', async () => {
+    const hits = page([{ '@id': '/experiments/ENCSR000DZN/', accession: 'ENCSR000DZN', assay_title: 'TF ChIP-seq', biosample_summary: 'GM12878', target_label: 'CTCF', lab: '/labs/michael-snyder/', lab_title: 'Michael Snyder, Stanford' }]);
+    const fetchSpy = mockFetch({ clone: () => json(hits) });
+
+    const result = await callKeyed(await newSession(), 'search_encode', {
+      filters: { 'biosample_ontology.term_name': 'GM12878', assay_title: 'TF ChIP-seq', 'target.label': 'CTCF' }
+    });
+
+    expect(portalCalls(fetchSpy)).toEqual([]);
+    const asked = cloneCalls(fetchSpy)[0][0].searchParams;
+    expect(asked.get('biosample_term_name')).toBe('GM12878');
+    expect(asked.get('assay_title')).toBe('TF ChIP-seq');
+    expect(asked.get('target_label')).toBe('CTCF');
+    expect([...asked.keys()].filter((name) => name.includes('.'))).toEqual([]);
+    expect(text(result)).toContain('From the ENCODE clone');
+    expect(text(result)).toContain('- ENCSR000DZN — TF ChIP-seq — GM12878 — target CTCF — Michael Snyder, Stanford');
+  });
+
   it.each([
-    ['a filter the clone does not have', { type: 'Experiment', filters: { assay_title: 'TF ChIP-seq', 'target.label': 'CTCF' } }],
+    ['a filter the clone does not have', { type: 'Experiment', filters: { assay_title: 'TF ChIP-seq', 'replicates.library.biosample.donor.organism.scientific_name': 'Homo sapiens' } }],
     ['a type that is neither File nor Experiment', { type: 'Biosample', query: 'heart' }],
   ])('search_encode with %s goes straight to the portal', async (_, args) => {
     const fetchSpy = mockFetch({ clone: hicClone(), portal: () => json(ctcfSearch) });
