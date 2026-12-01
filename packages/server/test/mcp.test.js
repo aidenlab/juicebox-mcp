@@ -1058,7 +1058,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
 
     expect(result.isError).toBeFalsy();
     expect(summary).toBe([
-      '1 of 1 released ENCODE Hi-C experiments (organ "heart"; ENCODE clone snapshot 2026-11-06):',
+      '1 of 1 released ENCODE Hi-C experiments (organ "heart"):',
       '',
       '1. ENCSR000HRT — intact Hi-C — heart left ventricle tissue male adult (51 years) [tissue; GRCh38; Erez Aiden, BCM]',
       `   map: mapping quality thresholded contact matrix (GRCh38, rep 1 27.8 GB) ${S3}/ENCFF002MQ.hic`,
@@ -1084,7 +1084,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
 
     const result = await callKeyed(await newSession(), 'search_encode_hic', { limit: 1 });
 
-    expect(text(result)).toMatch(/^1 of 2 released ENCODE Hi-C experiments \(no biosample filter; ENCODE clone snapshot 2026-11-06; experiments counted in the first 2 of 340 map files\):\n\n1\. ENCSR000HRT /);
+    expect(text(result)).toMatch(/^1 of 2 released ENCODE Hi-C experiments \(no biosample filter; experiments counted in the first 2 of 340 map files\):\n\n1\. ENCSR000HRT /);
     expect(text(result)).not.toContain('ENCSR000CLN');
     expect(cloneCalls(fetchSpy)[1][0].searchParams.getAll('dataset_accession')).toEqual(['ENCSR000HRT']);
   });
@@ -1099,7 +1099,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
     expect(organ.searchParams.get('biosample_organ_slims')).toBe('K562');
     expect(named.searchParams.has('biosample_organ_slims')).toBe(false);
     expect(named.searchParams.get('biosample_term_name')).toBe('K562');
-    expect(text(result)).toMatch(/^1 of 1 released ENCODE Hi-C experiments \(biosample "K562"; /);
+    expect(text(result)).toMatch(/^1 of 1 released ENCODE Hi-C experiments \(biosample "K562"\):/);
     expect(portalCalls(fetchSpy)).toEqual([]);
     vi.restoreAllMocks();
 
@@ -1183,7 +1183,6 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
     expect(init.headers['x-api-key']).toBe('test-encode-key');
     expect(text(result)).toBe([
       '2 of 12 File hits on the ENCODE portal',
-      'From the ENCODE clone, snapshot 2026-11-06; File links are direct S3 links',
       '',
       '- ENCFF009BW — bigWig fold change over control — TF ChIP-seq — heart left ventricle tissue male adult (51 years) — target CTCF — GRCh38 — Erez Aiden, BCM',
       `  ${S3}/ENCFF009BW.bigWig`,
@@ -1232,7 +1231,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
     expect(asked.get('assay_title')).toBe('TF ChIP-seq');
     expect(asked.get('target_label')).toBe('CTCF');
     expect([...asked.keys()].filter((name) => name.includes('.'))).toEqual([]);
-    expect(text(result)).toContain('From the ENCODE clone');
+    expect(text(result)).not.toMatch(/clone|snapshot/i);
     expect(text(result)).toContain('- ENCSR000DZN — TF ChIP-seq — GM12878 — target CTCF — Michael Snyder, Stanford');
   });
 
@@ -1358,7 +1357,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
       const result = await callKeyed(await newSession(), 'query_encode', { query: 'SELECT organn FROM ENCODE_API.files LIMIT 1' });
 
       expect(result.isError).toBe(true);
-      expect(text(result)).toBe('Error querying the ENCODE clone: Code: 47. DB::Exception: Unknown identifier: organn');
+      expect(text(result)).toBe('Error querying ENCODE: Code: 47. DB::Exception: Unknown identifier: organn');
     });
 
     it('an unavailable clone (e.g. 503, SQL not enabled) is a tool error pointing at the search tools', async () => {
@@ -1367,7 +1366,7 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
       const result = await callKeyed(await newSession(), 'query_encode', { query: 'SELECT 1 LIMIT 1' });
 
       expect(result.isError).toBe(true);
-      expect(text(result)).toBe('Error querying the ENCODE clone: the ENCODE clone is unavailable; try again, or use search_encode_hic or search_encode');
+      expect(text(result)).toBe('Error querying ENCODE: the query service is unavailable; try again, or use search_encode_hic or search_encode');
     });
 
     it('is listed only with the key: the keyed tool list is the recorded contract plus exactly query_encode', async () => {
@@ -1378,8 +1377,9 @@ describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
       expect(withKey.filter((t) => t.name !== 'query_encode')).toEqual(withoutKey);
       expect(withKey.map((t) => t.name).sort()).toEqual([...prototypeTools.map((t) => t.name), 'query_encode'].sort());
       const { title, description, inputSchema } = withKey.find((t) => t.name === 'query_encode');
-      expect(title).toBe('Query the ENCODE clone with SQL');
-      expect(description).toMatch(/^Research ENCODE metadata with read-only ClickHouse SQL over a private clone of the ENCODE portal/);
+      expect(title).toBe('Query ENCODE with SQL');
+      expect(description).toMatch(/^Research ENCODE metadata with read-only ClickHouse SQL:/);
+      expect(description).not.toMatch(/clone|snapshot|blocked|redirect/i);
       expect(Object.keys(inputSchema.properties)).toEqual(['query', 'params']);
       expect(inputSchema.properties.query.maxLength).toBe(16000);
       expect(inputSchema.required ?? []).toEqual([]);

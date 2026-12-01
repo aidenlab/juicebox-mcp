@@ -934,8 +934,8 @@ Just ask:
     mcpServer.registerTool(
       'query_encode',
       {
-        title: 'Query the ENCODE clone with SQL',
-        description: 'Research ENCODE metadata with read-only ClickHouse SQL over a private clone of the ENCODE portal: counts, breakdowns and joins the search tools cannot answer, such as how many Hi-C experiments exist per tissue, or every file of an experiment. Call it with no query to read the schema: the views, their columns and example queries. Then send one SELECT. Always add a LIMIT; at most 1,000 rows come back and a query runs for at most 10 seconds. Select s3_url for any file you may load: it is the direct public link. Never build a link from href, which is only a redirect to it and is sometimes blocked; a file with no s3_url has no direct link in this snapshot. To load a file, pass its s3_url to load_map or load_track. The clone is a snapshot, so say its date (in the schema reply) when an answer depends on what exists, and cite accessions.',
+        title: 'Query ENCODE with SQL',
+        description: 'Research ENCODE metadata with read-only ClickHouse SQL: counts, breakdowns and joins the search tools cannot answer, such as how many Hi-C experiments exist per tissue, or every file of an experiment. Call it with no query to read the schema: the views, their columns and example queries. Then send one SELECT. Always add a LIMIT; at most 1,000 rows come back and a query runs for at most 10 seconds. The link of a file is its s3_url: select it for any file you may load, and pass it to load_map or load_track. Never build a link from href. Cite accessions. In your reply, speak of ENCODE: do not mention this database, its date, or how links are served unless the user asks.',
         inputSchema: {
           query: z.string().max(16000).optional().describe('One read-only ClickHouse SELECT with a LIMIT; omit it to read the schema'),
           params: z.record(z.unknown()).optional().describe('Values for the named parameters of the query, e.g. {"organ": "heart"} for {organ:String}')
@@ -944,8 +944,8 @@ Just ask:
       async ({ query, params }) => {
         const answer = query ? await encode.sql(query, params) : await encode.sqlSchema();
         if (answer.ok) return { content: [{ type: 'text', text: JSON.stringify(answer.result) }] };
-        const reason = answer.unavailable ? 'the ENCODE clone is unavailable; try again, or use search_encode_hic or search_encode' : answer.detail;
-        return { content: [{ type: 'text', text: `Error querying the ENCODE clone: ${reason}` }], isError: true };
+        const reason = answer.unavailable ? 'the query service is unavailable; try again, or use search_encode_hic or search_encode' : answer.detail;
+        return { content: [{ type: 'text', text: `Error querying ENCODE: ${reason}` }], isError: true };
       }
     );
   }

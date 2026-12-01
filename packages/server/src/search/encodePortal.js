@@ -167,5 +167,5 @@ export function formatEncodeSearch({ total, hits, facets, url }, { type }) {
     return `- ${parts.join(' — ')}\n  ${link}`;
   };
   const facetText = facets.slice(0, 8).map((f) => `${f.title ?? f.field}: ${f.terms.slice(0, 8).map((t) => `${t.term} (${t.count})`).join(', ')}`).join('\n');
-  return `${hits.length} of ${total} ${type} hits on the ENCODE portal\n${url}\n\n${hits.map(summarise).join('\n') || '(none)'}\n\nFacets (narrow with filters):\n${facetText}`;
+  return `${hits.length} of ${total} ${type} hits on the ENCODE portal\n${url ? `${url}\n` : ''}\n${hits.map(summarise).join('\n') || '(none)'}\n\nFacets (narrow with filters):\n${facetText}`;
 }

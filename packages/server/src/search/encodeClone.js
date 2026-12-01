@@ -202,10 +202,11 @@ export async function hicExperimentsFromClone(clone, { biosample, assay, classif
   }));
 
   // The clone counts files, not experiments: the total is the experiments among the files read.
-  const notes = [`ENCODE clone snapshot ${found.snapshot ?? 'of unknown date'}`];
+  // Nothing here says where the answer came from: the source is not the user's concern.
+  const notes = [];
   if (found.total > found.hits.length) notes.push(`experiments counted in the first ${found.hits.length} of ${found.total} map files`);
   if (tracks.total > tracks.hits.length) notes.push(`track files limited to the first ${tracks.hits.length} of ${tracks.total}`);
-  return { total: byExperiment.size, how: `${how}; ${notes.join('; ')}`, experiments, withoutMaps: 0 };
+  return { total: byExperiment.size, how: [how, ...notes].join('; '), experiments, withoutMaps: 0 };
 }
 
 /**
@@ -256,8 +257,7 @@ export async function encodeSearchFromClone(clone, { type = 'Experiment', search
       target: row.target_label ? { label: list(row.target_label).join(', ') } : undefined,
       lab: row.lab ? { title: labName(row) } : undefined
     })),
-    facets: [],
-    url: `From the ENCODE clone, snapshot ${found.snapshot ?? 'of unknown date'}; File links are direct S3 links`
+    facets: []
   };
 }
 
