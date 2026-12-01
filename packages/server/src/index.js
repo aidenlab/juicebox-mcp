@@ -16,6 +16,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { registerTools } from './mcp/toolHandlers.js';
 import { roomForSession } from './room.js';
+import { createEncodeClone } from './search/encodeClone.js';
 import { ROOM_ID, roomIdFromBytes, mintRoomId } from './roomId.js';
 import { logInfo, logWarn, logError } from './lib/logger.js';
 import { versionPage } from './versionPage.js';
@@ -202,6 +203,8 @@ async function handleMcpRequest(request, env) {
       browserUrl,
       log: { logInfo, logWarn, logError },
       room: roomForSession(env, effectiveSessionId),
+      // null without ENCODE_API_URL and the secret ENCODE_API_KEY: the ENCODE tools then use the portal only.
+      encode: createEncodeClone({ url: env.ENCODE_API_URL, key: env.ENCODE_API_KEY }),
     };
 
     // Register all tools

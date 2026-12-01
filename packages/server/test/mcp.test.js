@@ -966,3 +966,379 @@ describe('create_shareable_url', () => {
     expect(text(result)).toContain(`${env.BROWSER_URL}?session=blob:abc123`);
   });
 });
+
+// ADR-0011. The clone is on only with the secret ENCODE_API_KEY, which the tests' bindings
+// lack (so every block above runs the portal path); here the Worker is run with it.
+describe('ENCODE clone first (ENCODE_API_KEY set)', () => {
+  const CLONE = env.ENCODE_API_URL;
+  const PORTAL = 'https://www.encodeproject.org';
+  const S3 = 'https://encode-public.s3.amazonaws.com/2021/01/01';
+  const keyed = { ...env, ENCODE_API_KEY: 'test-encode-key' };
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const NO_HITS = { '@graph': [], total: 0, facets: [] };
+
+  async function callKeyed(session, name, args = {}) {
+    const res = await rpc('tools/call', { name, arguments: args }, { 'mcp-session-id': session }, keyed);
+    return (await res.json()).result;
+  }
+
+  /** fetch answered by `clone(url, init)` for the clone's address and by `portal(url)` for any other. */
+  function mockFetch({ clone, portal = () => json(NO_HITS, 404) }) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) =>
+      (String(url).startsWith(CLONE) ? clone(new URL(url), init) : portal(String(url))));
+  }
+  const cloneCalls = (spy) => spy.mock.calls.filter(([url]) => String(url).startsWith(CLONE)).map(([url, init]) => [new URL(url), init]);
+  const portalCalls = (spy) => spy.mock.calls.filter(([url]) => !String(url).startsWith(CLONE));
+
+  const heart = {
+    assembly: 'GRCh38', assay_title: 'intact Hi-C', biosample_term_name: 'heart left ventricle', biosample_classification: 'tissue',
+    biosample_organ_slims: ['heart'], simple_biosample_summary: 'heart left ventricle tissue male adult (51 years)',
+    lab: '/labs/erez-aiden/', dataset: '/experiments/ENCSR000HRT/', dataset_accession: 'ENCSR000HRT', biological_replicates: [1],
+  };
+  const file = (accession, extension, more) => ({
+    '@id': `/files/${accession}/`, accession, href: `/files/${accession}/@@download/${accession}.${extension}`,
+    s3_url: `${S3}/${accession}.${extension}`, ...heart, ...more,
+  });
+  const page = (rows, total = rows.length) => ({ '@graph': rows, total, limit: 100, from: 0, snapshot: '2026-11-06', generation: 'g' });
+  // The plain contact matrix comes first and has no s3_url in this snapshot.
+  const { s3_url: _none, ...contactMatrix } = file('ENCFF001CM', 'hic', { file_format: 'hic', output_type: 'contact matrix', file_size: 31400000000 });
+  const hicFiles = page([
+    contactMatrix,
+    file('ENCFF002MQ', 'hic', { file_format: 'hic', output_type: 'mapping quality thresholded contact matrix', file_size: 27800000000 }),
+  ]);
+  const trackFiles = page([
+    file('ENCFF006SC', 'bigWig', { file_format: 'bigWig', output_type: 'genome compartments' }),
+    file('ENCFF004LP', 'bedpe.gz', { file_format: 'bedpe', output_type: 'loops' }),
+  ]);
+  /** The clone's /search/: map files for the first search(es), track files for the one naming experiments. */
+  const hicClone = (maps = hicFiles) => (url) => json(url.searchParams.has('dataset_accession') ? trackFiles : maps);
+
+  it('search_encode_hic asks the clone for .hic files, then once for their experiments\' track files, and never the portal', async () => {
+    const fetchSpy = mockFetch({ clone: hicClone() });
+
+    await callKeyed(await newSession(), 'search_encode_hic', { biosample: 'heart', classification: 'tissue', assembly: 'GRCh38' });
+
+    expect(portalCalls(fetchSpy)).toEqual([]);
+    const [[maps, init], [tracks]] = cloneCalls(fetchSpy);
+    expect(cloneCalls(fetchSpy)).toHaveLength(2);
+    expect(maps.pathname).toBe('/search/');
+    expect(maps.searchParams.get('type')).toBe('File');
+    expect(maps.searchParams.get('file_format')).toBe('hic');
+    expect(maps.searchParams.getAll('assay_title')).toEqual(['intact Hi-C', 'in situ Hi-C', 'Hi-C', 'dilution Hi-C']);
+    expect(maps.searchParams.get('biosample_organ_slims')).toBe('heart');
+    expect(maps.searchParams.get('biosample_classification')).toBe('tissue');
+    expect(maps.searchParams.get('assembly')).toBe('GRCh38');
+    expect(maps.searchParams.getAll('field')).toEqual(expect.arrayContaining(['s3_url', 'href', 'dataset_accession']));
+    expect(init.headers).toMatchObject({ accept: 'application/json', 'x-api-key': 'test-encode-key' });
+    expect(init.redirect).toBe('manual');
+    expect(tracks.searchParams.get('type')).toBe('File');
+    expect(tracks.searchParams.getAll('dataset_accession')).toEqual(['ENCSR000HRT']);
+    expect(tracks.searchParams.getAll('file_format').sort()).toEqual(['bed', 'bedpe', 'bigBed', 'bigWig']);
+    expect(tracks.searchParams.get('assembly')).toBe('GRCh38');
+  });
+
+  it('search_encode_hic answered by the clone keeps the reply format, MAPQ-thresholded map first, with S3 links (the portal link for a file without one)', async () => {
+    mockFetch({ clone: hicClone() });
+
+    const result = await callKeyed(await newSession(), 'search_encode_hic', { biosample: 'heart' });
+    const [summary, structured] = text(result).split('\n\n[Structured data]\n');
+
+    expect(result.isError).toBeFalsy();
+    expect(summary).toBe([
+      '1 of 1 released ENCODE Hi-C experiments (organ "heart"; ENCODE clone snapshot 2026-11-06):',
+      '',
+      '1. ENCSR000HRT — intact Hi-C — heart left ventricle tissue male adult (51 years) [tissue; GRCh38; erez-aiden]',
+      `   map: mapping quality thresholded contact matrix (GRCh38, rep 1 27.8 GB) ${S3}/ENCFF002MQ.hic`,
+      `   map: contact matrix (GRCh38, rep 1 31.4 GB) ${PORTAL}/files/ENCFF001CM/@@download/ENCFF001CM.hic`,
+      '   tracks (2, urls in the JSON): bedpe: loops; bigWig: genome compartments',
+    ].join('\n'));
+    const [experiment] = JSON.parse(structured);
+    expect(experiment).toMatchObject({ accession: 'ENCSR000HRT', biosample: 'heart left ventricle', classification: 'tissue', assay: 'intact Hi-C', assembly: ['GRCh38'] });
+    expect(experiment.maps.map((m) => m.url)).toEqual([`${S3}/ENCFF002MQ.hic`, `${PORTAL}/files/ENCFF001CM/@@download/ENCFF001CM.hic`]);
+    expect(experiment.tracks).toEqual([
+      { url: `${S3}/ENCFF004LP.bedpe.gz`, format: 'bedpe', outputType: 'loops', assembly: 'GRCh38', replicates: [1] },
+      { url: `${S3}/ENCFF006SC.bigWig`, format: 'bigWig', outputType: 'genome compartments', assembly: 'GRCh38', replicates: [1] },
+    ]);
+  });
+
+  it('search_encode_hic groups the clone\'s files into experiments up to `limit`, and says when it read only part of the map files', async () => {
+    const other = { dataset: '/experiments/ENCSR000CLN/', dataset_accession: 'ENCSR000CLN', biosample_term_name: 'transverse colon' };
+    const maps = page([
+      file('ENCFF002MQ', 'hic', { file_format: 'hic', output_type: 'contact matrix' }),
+      file('ENCFF007CL', 'hic', { file_format: 'hic', output_type: 'contact matrix', ...other }),
+    ], 340);
+    const fetchSpy = mockFetch({ clone: hicClone(maps) });
+
+    const result = await callKeyed(await newSession(), 'search_encode_hic', { limit: 1 });
+
+    expect(text(result)).toMatch(/^1 of 2 released ENCODE Hi-C experiments \(no biosample filter; ENCODE clone snapshot 2026-11-06; experiments counted in the first 2 of 340 map files\):\n\n1\. ENCSR000HRT /);
+    expect(text(result)).not.toContain('ENCSR000CLN');
+    expect(cloneCalls(fetchSpy)[1][0].searchParams.getAll('dataset_accession')).toEqual(['ENCSR000HRT']);
+  });
+
+  it('a biosample that is no organ is tried as the biosample\'s name, then as text, before the portal is asked', async () => {
+    const answers = [page([]), hicFiles, trackFiles];
+    const fetchSpy = mockFetch({ clone: () => json(answers.shift()) });
+
+    const result = await callKeyed(await newSession(), 'search_encode_hic', { biosample: 'K562' });
+
+    const [[organ], [named]] = cloneCalls(fetchSpy);
+    expect(organ.searchParams.get('biosample_organ_slims')).toBe('K562');
+    expect(named.searchParams.has('biosample_organ_slims')).toBe(false);
+    expect(named.searchParams.get('biosample_term_name')).toBe('K562');
+    expect(text(result)).toMatch(/^1 of 1 released ENCODE Hi-C experiments \(biosample "K562"; /);
+    expect(portalCalls(fetchSpy)).toEqual([]);
+    vi.restoreAllMocks();
+
+    const none = mockFetch({ clone: () => json(page([])) });
+    await callKeyed(await newSession(), 'search_encode_hic', { biosample: 'spleen', query: 'donor' });
+    const [, , [asText]] = cloneCalls(none);
+    expect(asText.searchParams.has('biosample_term_name')).toBe(false);
+    expect(asText.searchParams.get('searchTerm')).toBe('donor spleen');
+    expect(portalCalls(none)).toHaveLength(2); // then the portal: organ, then text
+  });
+
+  describe.each([
+    ['answers 503', () => json({ detail: 'down' }, 503)],
+    ['answers 401', () => json({ detail: 'bad key' }, 401)],
+    ['times out', () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); }],
+    ['answers something that is not JSON', () => new Response('<html>blocked</html>', { status: 200 })],
+    ['finds nothing', () => json(page([]))],
+  ])('when the clone %s', (_, clone) => {
+    it('search_encode_hic answers exactly what the portal path answers', async () => {
+      const fetchSpy = mockFetch({ clone, portal: () => json(heartHic) });
+      const args = { biosample: 'heart' };
+
+      const withKey = await callKeyed(await newSession(), 'search_encode_hic', args);
+      expect(cloneCalls(fetchSpy).length).toBeGreaterThan(0);
+      const withoutKey = await callTool(await newSession(), 'search_encode_hic', args);
+
+      expect(text(withKey)).toMatch(/^1 of 38 released ENCODE Hi-C experiments \(organ "heart"\) \(1 without released maps omitted\):/);
+      expect(text(withKey)).toContain(`${PORTAL}/files/ENCFF002MQ/@@download/ENCFF002MQ.hic`);
+      expect(withKey).toEqual(withoutKey);
+    });
+
+    it('search_encode answers exactly what the portal path answers', async () => {
+      const fetchSpy = mockFetch({ clone, portal: () => json(ctcfSearch) });
+      const args = { type: 'File', filters: { assay_title: 'TF ChIP-seq' } };
+
+      const withKey = await callKeyed(await newSession(), 'search_encode', args);
+      expect(cloneCalls(fetchSpy)).toHaveLength(1);
+      const withoutKey = await callTool(await newSession(), 'search_encode', args);
+
+      expect(text(withKey)).toMatch(/^2 of 38 File hits on the ENCODE portal\nhttps:\/\/www\.encodeproject\.org\/search\/\?/);
+      expect(withKey).toEqual(withoutKey);
+    });
+  });
+
+  it('without the key nothing is asked of the clone', async () => {
+    const session = await newSession();
+    const viewer = await pageIn(session);
+    const fetchSpy = mockFetch({ clone: hicClone(), portal: () => json(heartHic) });
+
+    await callTool(session, 'search_encode_hic', { biosample: 'heart' });
+    await callTool(session, 'search_encode', { type: 'File', filters: { assay_title: 'TF ChIP-seq' } });
+    const call = callTool(session, 'load_map', { url: `${PORTAL}/files/ENCFF002MQ/@@download/ENCFF002MQ.hic` });
+    const command = await nextCommand(viewer);
+    viewer.send({ type: MessageType.ACK, requestId: command.requestId, ok: true });
+    await call;
+
+    expect(cloneCalls(fetchSpy)).toEqual([]);
+    expect(portalCalls(fetchSpy)).toHaveLength(2);
+    expect(command.url).toBe(`${PORTAL}/files/ENCFF002MQ/@@download/ENCFF002MQ.hic`);
+  });
+
+  it('search_encode for File hits asks the clone and lists them with their S3 links, in the same reply format without facets', async () => {
+    const hits = page([
+      file('ENCFF009BW', 'bigWig', { file_format: 'bigWig', output_type: 'fold change over control', assay_title: 'TF ChIP-seq', target_label: 'CTCF' }),
+      { ...contactMatrix, accession: 'ENCFF010NS' },
+    ], 12);
+    const fetchSpy = mockFetch({ clone: () => json(hits) });
+
+    const result = await callKeyed(await newSession(), 'search_encode', {
+      type: 'File', query: 'heart', filters: { assay_title: 'TF ChIP-seq', target_label: 'CTCF', file_format: ['bigWig', 'hic'] }, limit: 5,
+    });
+
+    expect(portalCalls(fetchSpy)).toEqual([]);
+    const [[search, init]] = cloneCalls(fetchSpy);
+    expect(search.pathname).toBe('/search/');
+    expect([...search.searchParams.keys()].sort()).toEqual(['assay_title', 'file_format', 'file_format', 'limit', 'searchTerm', 'target_label', 'type']);
+    expect(search.searchParams.get('type')).toBe('File');
+    expect(search.searchParams.get('searchTerm')).toBe('heart');
+    expect(search.searchParams.get('limit')).toBe('5');
+    expect(search.searchParams.getAll('file_format')).toEqual(['bigWig', 'hic']);
+    expect(init.headers['x-api-key']).toBe('test-encode-key');
+    expect(text(result)).toBe([
+      '2 of 12 File hits on the ENCODE portal',
+      'From the ENCODE clone, snapshot 2026-11-06; File links are direct S3 links',
+      '',
+      '- ENCFF009BW — bigWig fold change over control — TF ChIP-seq — heart left ventricle tissue male adult (51 years) — target CTCF — GRCh38 — erez-aiden',
+      `  ${S3}/ENCFF009BW.bigWig`,
+      '- ENCFF010NS — hic contact matrix — intact Hi-C — heart left ventricle tissue male adult (51 years) — GRCh38 — erez-aiden',
+      `  ${PORTAL}/files/ENCFF001CM/@@download/ENCFF001CM.hic`,
+      '',
+      'Facets (narrow with filters):',
+      '',
+    ].join('\n'));
+  });
+
+  it('search_encode for Experiment hits asks the clone and links each to its portal page', async () => {
+    const hits = page([{ '@id': '/experiments/ENCSR000CTC/', accession: 'ENCSR000CTC', assay_title: 'TF ChIP-seq', biosample_summary: 'heart left ventricle', target_label: 'CTCF', lab: '/labs/michael-snyder/' }]);
+    const fetchSpy = mockFetch({ clone: () => json(hits) });
+
+    const result = await callKeyed(await newSession(), 'search_encode', { filters: { biosample_organ_slims: 'heart' } });
+
+    expect(cloneCalls(fetchSpy)[0][0].searchParams.get('type')).toBe('Experiment');
+    expect(text(result)).toContain(`- ENCSR000CTC — TF ChIP-seq — heart left ventricle — target CTCF — michael-snyder\n  ${PORTAL}/experiments/ENCSR000CTC/`);
+  });
+
+  it.each([
+    ['a filter the clone does not have', { type: 'Experiment', filters: { assay_title: 'TF ChIP-seq', 'target.label': 'CTCF' } }],
+    ['a type that is neither File nor Experiment', { type: 'Biosample', query: 'heart' }],
+  ])('search_encode with %s goes straight to the portal', async (_, args) => {
+    const fetchSpy = mockFetch({ clone: hicClone(), portal: () => json(ctcfSearch) });
+
+    const result = await callKeyed(await newSession(), 'search_encode', args);
+
+    expect(cloneCalls(fetchSpy)).toEqual([]);
+    expect(portalCalls(fetchSpy)).toHaveLength(1);
+    expect(text(result)).toMatch(new RegExp(`^2 of 38 ${args.type} hits on the ENCODE portal\nhttps://www\\.encodeproject\\.org/search/\\?`));
+    expect(text(result)).toContain('Object type: Experiment (38)');
+  });
+
+  describe('resolution at load', () => {
+    const ENCODE_MAP = `${PORTAL}/files/ENCFF002MQ/@@download/ENCFF002MQ.hic`;
+    const ENCODE_TRACK = 'https://encodeproject.org/files/ENCFF004LP/@@download/ENCFF004LP.bedpe.gz';
+    const resolved = (url) => json({ accession: 'ENCFFXXXXXX', s3_url: `${S3}/${url.searchParams.get('ref').split('/').pop()}` });
+
+    /** The command a page receives for the tool call, the call acked ok; `mock` installs the fetch mock once the page is in. */
+    async function loaded(name, args, mock) {
+      const session = await newSession();
+      const viewer = await pageIn(session);
+      const fetchSpy = mock();
+      const call = callKeyed(session, name, args);
+      const command = await nextCommand(viewer);
+      viewer.send({ type: MessageType.ACK, requestId: command.requestId, ok: true });
+      expect((await call).isError).toBeFalsy();
+      return { command, fetchSpy };
+    }
+
+    it.each([
+      ['load_map', { url: ENCODE_MAP, name: 'heart', panel: 'new' }, { type: 'loadMap', url: `${S3}/ENCFF002MQ.hic`, name: 'heart', panel: 'new' }],
+      ['load_control_map', { url: ENCODE_MAP, normalization: 'KR' }, { type: 'loadControlMap', url: `${S3}/ENCFF002MQ.hic`, normalization: 'KR' }],
+      ['load_track', { url: ENCODE_TRACK, name: 'loops', color: '#ff0000' }, { type: 'loadTrack', url: `${S3}/ENCFF004LP.bedpe.gz`, name: 'loops', color: { r: 255, g: 0, b: 0 } }],
+    ])('%s sends the page the S3 link of an ENCODE file link, resolved in one call', async (name, args, sent) => {
+      const { command: { requestId, ...command }, fetchSpy } = await loaded(name, args, () => mockFetch({ clone: resolved }));
+
+      expect(command).toEqual(sent);
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      const [[resolve, init]] = cloneCalls(fetchSpy);
+      expect(resolve.pathname).toBe('/resolve-s3/');
+      expect(resolve.searchParams.getAll('ref')).toEqual([args.url]);
+      expect(init.headers['x-api-key']).toBe('test-encode-key');
+    });
+
+    it.each([
+      ['load_map', ENCODE_MAP],
+      ['load_control_map', ENCODE_MAP],
+      ['load_track', ENCODE_TRACK],
+    ])('%s sends the ENCODE link unchanged when the clone cannot resolve it or is unavailable', async (name, url) => {
+      for (const clone of [
+        () => json({ detail: 'No such file' }, 404),
+        () => json({ detail: 'File has no S3 object' }, 409),
+        () => json({ detail: 'down' }, 503),
+        () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); },
+        () => json({ accession: 'ENCFF002MQ' }),
+      ]) {
+        const { command, fetchSpy } = await loaded(name, { url }, () => mockFetch({ clone }));
+        expect(command.url).toBe(url);
+        expect(cloneCalls(fetchSpy)).toHaveLength(1);
+        vi.restoreAllMocks();
+      }
+    });
+
+    it.each([
+      ['load_map', { url: 'https://example.org/a.hic' }],
+      ['load_control_map', { url: 'https://www.encodeproject.org/experiments/ENCSR000HRT/' }],
+      ['load_track', { url: 'https://example.org/files/t.bw' }],
+    ])('%s leaves a URL that is no ENCODE file link alone, asking nothing', async (name, args) => {
+      const { command, fetchSpy } = await loaded(name, args, () => mockFetch({ clone: resolved }));
+
+      expect(command.url).toBe(args.url);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('load_track genes still sends the preset, asking nothing', async () => {
+      const { command: { requestId, ...command }, fetchSpy } = await loaded('load_track', { url: 'genes' }, () => mockFetch({ clone: resolved }));
+
+      expect(command).toEqual({ type: 'loadTrack', preset: 'genes', name: 'Refseq Select', color: { r: 0, g: 0, b: 0 } });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('query_encode', () => {
+    const rows = { columns: [{ name: 'organ', type: 'String' }, { name: 'n', type: 'UInt64' }], rows: [{ organ: 'heart', n: 38 }], row_count: 1 };
+    const schema = { snapshot: '2026-11-06', views: [{ name: 'ENCODE_API.files', columns: [{ name: 's3_url', type: 'Nullable(String)' }] }] };
+
+    it('with a query posts it and its params to the clone and returns the rows as JSON, sending nothing to the page', async () => {
+      const session = await newSession();
+      const viewer = await pageIn(session);
+      const fetchSpy = mockFetch({ clone: () => json(rows) });
+      const query = 'SELECT organ, count() AS n FROM ENCODE_API.experiments WHERE organ = {organ:String} GROUP BY organ LIMIT 10';
+
+      const result = await callKeyed(session, 'query_encode', { query, params: { organ: 'heart' } });
+
+      expect(result.isError).toBeFalsy();
+      expect(JSON.parse(text(result))).toEqual(rows);
+      const [[sql, init]] = cloneCalls(fetchSpy);
+      expect([sql.pathname, init.method]).toEqual(['/sql/', 'POST']);
+      expect(JSON.parse(init.body)).toEqual({ query, params: { organ: 'heart' } });
+      expect(init.headers).toMatchObject({ 'x-api-key': 'test-encode-key', 'content-type': 'application/json' });
+      viewer.send({ type: MessageType.JOIN, room: session });
+      expect(await viewer.next()).toEqual({ type: MessageType.JOINED, room: session }); // barrier: nothing came before
+    });
+
+    it('with no query returns the schema', async () => {
+      const fetchSpy = mockFetch({ clone: () => json(schema) });
+
+      const result = await callKeyed(await newSession(), 'query_encode');
+
+      expect(JSON.parse(text(result))).toEqual(schema);
+      const [[asked, init]] = cloneCalls(fetchSpy);
+      expect([asked.pathname, init.method]).toEqual(['/sql/schema', undefined]);
+    });
+
+    it('a query the clone refuses is a tool error carrying the clone\'s detail', async () => {
+      mockFetch({ clone: () => json({ detail: 'Code: 47. DB::Exception: Unknown identifier: organn' }, 400) });
+
+      const result = await callKeyed(await newSession(), 'query_encode', { query: 'SELECT organn FROM ENCODE_API.files LIMIT 1' });
+
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe('Error querying the ENCODE clone: Code: 47. DB::Exception: Unknown identifier: organn');
+    });
+
+    it('an unavailable clone (e.g. 503, SQL not enabled) is a tool error pointing at the search tools', async () => {
+      mockFetch({ clone: () => json({ detail: 'SQL is not enabled' }, 503) });
+
+      const result = await callKeyed(await newSession(), 'query_encode', { query: 'SELECT 1 LIMIT 1' });
+
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe('Error querying the ENCODE clone: the ENCODE clone is unavailable; try again, or use search_encode_hic or search_encode');
+    });
+
+    it('is listed only with the key: the keyed tool list is the recorded contract plus exactly query_encode', async () => {
+      const list = async (workerEnv) => (await (await rpc('tools/list', {}, { 'mcp-session-id': await newSession() }, workerEnv)).json()).result.tools;
+      const [withKey, withoutKey] = [await list(keyed), await list()];
+
+      expect(withoutKey.map((t) => t.name)).not.toContain('query_encode');
+      expect(withKey.filter((t) => t.name !== 'query_encode')).toEqual(withoutKey);
+      expect(withKey.map((t) => t.name).sort()).toEqual([...prototypeTools.map((t) => t.name), 'query_encode'].sort());
+      const { title, description, inputSchema } = withKey.find((t) => t.name === 'query_encode');
+      expect(title).toBe('Query the ENCODE clone with SQL');
+      expect(description).toMatch(/^Research ENCODE metadata with read-only ClickHouse SQL over a private clone of the ENCODE portal/);
+      expect(Object.keys(inputSchema.properties)).toEqual(['query', 'params']);
+      expect(inputSchema.properties.query.maxLength).toBe(16000);
+      expect(inputSchema.required ?? []).toEqual([]);
+    });
+  });
+});

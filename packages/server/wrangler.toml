@@ -46,6 +46,8 @@ new_classes = ["McpSession"]
 # The page join links and snapshot links open (not this Worker): a local juicebox-view.
 # For a deployed stack this is its Page; see [env.*] below.
 BROWSER_URL = "http://localhost:5173/"
+# The ENCODE clone the ENCODE tools ask first (ADR-0011); used only when the secret ENCODE_API_KEY is set.
+ENCODE_API_URL = "https://encode-api.3dg.io"
 # Pages that may open /ws (exact Origin match). WebSockets are not covered by CORS.
 ALLOWED_ORIGINS = [
   "http://localhost:5173",
@@ -54,6 +56,8 @@ ALLOWED_ORIGINS = [
 
 # Secrets (set via `wrangler secret put`, see scripts/deploy-wizard.sh; for `wrangler dev`, in .dev.vars):
 # SESSION_HMAC_SECRET  - HMAC key deriving room ids from x-openai-session; unset → those requests fail
+# ENCODE_API_KEY       - optional: the key for the ENCODE clone at ENCODE_API_URL (ADR-0011); unset → the clone
+#                        is off and the server behaves as before it (portal searches, no query_encode tool)
 
 # Named environments inherit account_id and the top-level settings above but not `vars` or
 # `durable_objects`, so those are repeated; migrations are top-level and apply to every
@@ -87,6 +91,7 @@ SERVER_NAME = "juicebox-view-server"
 # For a local juicebox-view dev server instead, override in .dev.vars or use
 # http://localhost:5173/.
 BROWSER_URL = "https://juicebox-view-dev.pages.dev/"
+ENCODE_API_URL = "https://encode-api.3dg.io"
 ALLOWED_ORIGINS = [
   "https://juicebox-view-dev.pages.dev",
   "http://localhost:5173",
@@ -119,6 +124,7 @@ class_name = "McpSession"
 # As [env.view-dev]: told apart from Juicebot production's connector; from dev by its version.
 SERVER_NAME = "juicebox-view-server"
 BROWSER_URL = "https://juicebox-view.pages.dev/"
+ENCODE_API_URL = "https://encode-api.3dg.io"
 ALLOWED_ORIGINS = [
   "https://juicebox-view.pages.dev",
 ]
@@ -144,6 +150,7 @@ class_name = "McpSession"
 
 [env.prod.vars]
 BROWSER_URL = "https://juicebot.3dg.io/"
+ENCODE_API_URL = "https://encode-api.3dg.io"
 ALLOWED_ORIGINS = [
   "https://juicebot.3dg.io",
   "https://juicebot-web.pages.dev",

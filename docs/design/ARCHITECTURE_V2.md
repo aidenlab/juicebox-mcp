@@ -268,6 +268,13 @@ juicebox-mcp/
     normal JSON body (`total: 0`); `field=` selects properties and dotted names
     embed (`files.href`); a repeated filter key ORs; `organ_slims` includes
     organ‑derived cell lines (colon → HCT116), hence `classification`.
+    With the secret `ENCODE_API_KEY` set, both tools ask the ENCODE clone at
+    `ENCODE_API_URL` first (`src/search/encodeClone.js`) and the portal is the
+    fallback; file links are then direct S3 links, `load_map`,
+    `load_control_map` and `load_track` swap an ENCODE file link for its S3
+    link before the command is sent, and **new** `query_encode {query?,
+    params?}` runs read‑only SQL on the clone (ADR‑0011). Without the key
+    nothing changes.
   - **New** `list_panels` and `close_panel`, and `panel` on every one‑panel tool
     and on `load_map` (`"new"`), §5.2 and ADR‑0007.
   - Everything else: same names, same schemas.

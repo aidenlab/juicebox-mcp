@@ -1,6 +1,7 @@
 /**
  * ENCODE portal client: live search of https://www.encodeproject.org, as opposed
- * to the curated igv-data catalogs in catalogs.js. Portal facts (ticket 24,
+ * to the curated igv-data catalogs in catalogs.js. It is the fallback of the ENCODE clone
+ * (encodeClone.js, ADR-0011), which the tools ask first when it is configured. Portal facts (ticket 24,
  * 2026-09-29; probes in .scratch/v2/encode-probes/):
  * - AWS WAF in front: any explicit User-Agent is answered in <300 ms; a spoofed
  *   browser UA gets 502 (bot filter, not an outage); no UA hangs until timeout.
@@ -58,7 +59,7 @@ const EXPERIMENT_FIELDS = [
   'files.accession', 'files.href', 'files.file_format', 'files.output_type', 'files.assembly', 'files.status',
   'files.biological_replicates', 'files.file_size'
 ];
-const TRACK_FORMATS = new Set(['bedpe', 'bed', 'bigBed', 'bigWig']);
+export const TRACK_FORMATS = new Set(['bedpe', 'bed', 'bigBed', 'bigWig']);
 const MAP_RANK = { 'mapping quality thresholded contact matrix': 0, 'contact matrix': 1 };
 
 /**
@@ -92,11 +93,12 @@ export async function hicExperiments({ biosample, assay, classification, assembl
   return { total: result.total, how, url: result.url, experiments, withoutMaps: shaped.length - experiments.length };
 }
 
-function shapeExperiment(e) {
+// Also fed by the clone path (encodeClone.js), whose files carry `s3_url`, the direct link.
+export function shapeExperiment(e) {
   const released = (e.files ?? []).filter((f) => f.status === 'released');
   const file = (f) => ({
     accession: f.accession,
-    url: ENCODE_ORIGIN + f.href,
+    url: f.s3_url ?? ENCODE_ORIGIN + f.href,
     format: f.file_format,
     outputType: f.output_type,
     assembly: f.assembly,
@@ -155,7 +157,7 @@ export function formatEncodeSearch({ total, hits, facets, url }, { type }) {
   const summarise = (hit) => {
     const parts = [hit.accession, [hit.file_format, hit.output_type].filter(Boolean).join(' '), hit.assay_title, hit.title,
       hit.biosample_summary ?? hit.summary, hit.target?.label && `target ${hit.target.label}`, hit.assembly, hit.lab?.title, hit.description].filter(Boolean);
-    const link = hit.href ? `${ENCODE_ORIGIN}${hit.href}` : `${ENCODE_ORIGIN}${hit['@id']}`;
+    const link = hit.s3_url ?? (hit.href ? `${ENCODE_ORIGIN}${hit.href}` : `${ENCODE_ORIGIN}${hit['@id']}`);
     return `- ${parts.join(' — ')}\n  ${link}`;
   };
   const facetText = facets.slice(0, 8).map((f) => `${f.title ?? f.field}: ${f.terms.slice(0, 8).map((t) => `${t.term} (${t.count})`).join(', ')}`).join('\n');
