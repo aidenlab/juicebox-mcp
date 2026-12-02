@@ -8,3 +8,7 @@ BROWSER_URL=http://localhost:5173/
 # Any string works locally; without it the x-openai-session (ChatGPT) path fails.
 SESSION_HMAC_SECRET=local-dev-only
 
+# Optional: the key for the ENCODE clone at ENCODE_API_URL (wrangler.toml). Without it the
+# clone is off: the ENCODE tools search the portal only and query_encode is not listed.
+# ENCODE_API_KEY=
+

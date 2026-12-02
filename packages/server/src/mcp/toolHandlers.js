@@ -13,6 +13,7 @@ import { filterMaps } from '../search/mapFilter.js';
 import { formatSearchResults, formatSearchResultsJSON } from '../search/resultFormatter.js';
 import { generateQRPng } from '../qrPng.js';
 import { hicExperiments, formatHicExperiments, encodeSearch, formatEncodeSearch, HIC_ASSAYS, CLASSIFICATIONS } from '../search/encodePortal.js';
+import { hicExperimentsFromClone, encodeSearchFromClone, directEncodeUrl } from '../search/encodeClone.js';
 import { VIEW_URI, VIEW_HTML, VIEW_META, VIEW_MIME_TYPE, TOOL_META } from './juiceboxView.js';
 import { CommandType } from '@aidenlab/juicebox-remote/protocol';
 import { AckStatus, ACK_TIMEOUT_MS } from '../room.js';
@@ -92,15 +93,23 @@ async function sessionFromArgs({ sessionData, sessionUrl, fileContent }, { log }
   return { sessionData: parsedSession };
 }
 
-/** load_track: a preset keyword travels as `preset` with its default name and colour (`color` arrives as rgb). */
-function trackFromUrl({ url, name, color, panel }) {
+/**
+ * load_track: a preset keyword travels as `preset` with its default name and colour (`color` arrives as rgb);
+ * an ENCODE portal file link travels as its direct S3 link (ADR-0011).
+ */
+async function trackFromUrl({ url, name, color, panel }, { encode }) {
   const presetKey = url.toLowerCase();
   const preset = TRACK_PRESETS[presetKey];
   const resolvedColor = color || preset?.color;
-  const command = preset ? { preset: presetKey, name: name || preset.name } : { url, name };
+  const command = preset ? { preset: presetKey, name: name || preset.name } : { url: await directEncodeUrl(encode, url), name };
   if (resolvedColor) command.color = resolvedColor;
   if (panel !== undefined) command.panel = panel;
   return command;
+}
+
+/** load_map, load_control_map: an ENCODE portal file link travels as its direct S3 link (ADR-0011). */
+async function mapFromUrl(args, { encode }) {
+  return { ...args, url: await directEncodeUrl(encode, args.url) };
 }
 
 /**
@@ -109,7 +118,7 @@ function trackFromUrl({ url, name, color, panel }) {
  * the client contract), the command `type` (a CommandType member), and the progress
  * `text` (a string, or (args, command) => string) that the ack's outcome is reported
  * with. The command is `{type, ...args}`, the args named in `rgb` converted from hex,
- * unless the row's `command(args, {log})` builds the fields from those args itself; it
+ * unless the row's `command(args, {log, encode})` builds the fields from those args itself; it
  * throws a Refusal to answer with an error and send nothing. A row's `failure(error)`
  * turns any other throw, building or sending, into its error text.
  * Adding a command tool is adding a row here (and the CommandType and applier in the remote).
@@ -127,6 +136,7 @@ const COMMAND_TOOLS = [
       panel: z.union([z.number().int().positive(), z.string()]).optional().describe('panel: "new" opens another panel beside the others and loads there (side-by-side comparisons); a position from the left (1, 2, ...) or a map name replaces that panel\'s map, no "all"; required when more than one panel is open')
     },
     type: CommandType.LOAD_MAP,
+    command: mapFromUrl,
     // Override: the text says when the map goes into a new panel.
     text: ({ url, name, panel }) => `Loading map from ${url}${name ? ` (${name})` : ''}${panel === 'new' ? ' in a new panel' : ''}`
   },
@@ -149,6 +159,7 @@ const COMMAND_TOOLS = [
       panel: onePanelSchema
     },
     type: CommandType.LOAD_CONTROL_MAP,
+    command: mapFromUrl,
     text: ({ url, name }) => `Loading control map from ${url}${name ? ` (${name})` : ''}`
   },
   {
@@ -383,13 +394,16 @@ const COMMAND_TOOLS = [
  * @param {string} deps.sessionId - current MCP session ID
  * @param {string} deps.browserUrl - configured frontend URL
  * @param {object} deps.log - { logInfo, logWarn, logError }
+ * @param {object|null} deps.encode - the ENCODE clone client (src/search/encodeClone.js), or null
+ *   when it is not configured: the ENCODE tools then use the portal only and query_encode is not registered
  */
 export function registerTools(mcpServer, deps) {
   const {
     room,
     sessionId,
     browserUrl,
-    log
+    log,
+    encode = null
   } = deps;
 
   const NO_PAGE = 'No page is connected to this room. Call get_juicebox_url and open the join link in the browser panel beside the conversation (in Claude Desktop, its built-in browser), then retry this tool once the page has connected.';
@@ -429,6 +443,12 @@ export function registerTools(mcpServer, deps) {
     return { result: outcome.result };
   }
 
+  /** A clone answer that cannot be read is no answer: null, so the tool asks the portal (ADR-0011). */
+  const orPortal = (cloneAnswer) => cloneAnswer.catch((error) => {
+    log.logWarn('ENCODE clone answer could not be used; asking the portal:', error);
+    return null;
+  });
+
   // MCP resources: the data source configurations and the MCP App view.
   // (The prototype called the SDK's internal setResourceRequestHandlers() with
   // arguments it ignores, so these were never served; registerResource is the API.)
@@ -453,7 +473,7 @@ export function registerTools(mcpServer, deps) {
       try {
         const sent = row.rgb ? Object.fromEntries(Object.entries(args).map(([key, value]) =>
           [key, row.rgb.includes(key) && value !== undefined ? hexToRgb(value) : value])) : args;
-        const command = { type, ...(row.command ? await row.command(sent, { log }) : sent) };
+        const command = { type, ...(row.command ? await row.command(sent, { log, encode }) : sent) };
         return await runCommand(name, command, typeof text === 'function' ? text(args, command) : text);
       } catch (error) {
         if (error instanceof Refusal) return { content: [{ type: 'text', text: error.message }], isError: true };
@@ -855,7 +875,8 @@ Just ask:
 
   // --- Tool: search_encode_hic ---
   // Live, experiment-first search of the ENCODE portal; the portal quirks it relies on
-  // are documented in src/search/encodePortal.js.
+  // are documented in src/search/encodePortal.js. With the ENCODE clone configured it is
+  // asked first and the portal is the fallback (ADR-0011).
   mcpServer.registerTool(
     'search_encode_hic',
     {
@@ -872,7 +893,8 @@ Just ask:
     },
     async ({ biosample, assay, classification, assembly, query, limit = 10 }) => {
       try {
-        const result = await hicExperiments({ biosample, assay, classification, assembly, searchTerm: query, limit });
+        const search = { biosample, assay, classification, assembly, searchTerm: query, limit };
+        const result = (encode && await orPortal(hicExperimentsFromClone(encode, search))) || await hicExperiments(search);
         return { content: [{ type: 'text', text: formatHicExperiments(result) }] };
       } catch (error) {
         log.logError('Error in search_encode_hic tool:', error);
@@ -896,7 +918,8 @@ Just ask:
     },
     async ({ type = 'Experiment', query, filters = {}, limit = 20 }) => {
       try {
-        const result = await encodeSearch({ type, searchTerm: query, filters, limit });
+        const search = { type, searchTerm: query, filters, limit };
+        const result = (encode && await orPortal(encodeSearchFromClone(encode, search))) || await encodeSearch(search);
         return { content: [{ type: 'text', text: formatEncodeSearch(result, { type }) }] };
       } catch (error) {
         log.logError('Error in search_encode tool:', error);
@@ -904,6 +927,28 @@ Just ask:
       }
     }
   );
+
+  // --- Tool: query_encode ---
+  // Only with the ENCODE clone configured (ADR-0011): without it the tool list is as before.
+  if (encode) {
+    mcpServer.registerTool(
+      'query_encode',
+      {
+        title: 'Query ENCODE with SQL',
+        description: 'Research ENCODE metadata with read-only ClickHouse SQL: counts, breakdowns and joins the search tools cannot answer, such as how many Hi-C experiments exist per tissue, or every file of an experiment. Call it with no query to read the schema: the views, their columns and example queries. Then send one SELECT. Always add a LIMIT; at most 1,000 rows come back and a query runs for at most 10 seconds. The link of a file is its s3_url: select it for any file you may load, and pass it to load_map or load_track. Never build a link from href. Cite accessions. In your reply, speak of ENCODE: do not mention this database, its date, or how links are served unless the user asks.',
+        inputSchema: {
+          query: z.string().max(16000).optional().describe('One read-only ClickHouse SELECT with a LIMIT; omit it to read the schema'),
+          params: z.record(z.unknown()).optional().describe('Values for the named parameters of the query, e.g. {"organ": "heart"} for {organ:String}')
+        }
+      },
+      async ({ query, params }) => {
+        const answer = query ? await encode.sql(query, params) : await encode.sqlSchema();
+        if (answer.ok) return { content: [{ type: 'text', text: JSON.stringify(answer.result) }] };
+        const reason = answer.unavailable ? 'the query service is unavailable; try again, or use search_encode_hic or search_encode' : answer.detail;
+        return { content: [{ type: 'text', text: `Error querying ENCODE: ${reason}` }], isError: true };
+      }
+    );
+  }
 
   // --- Tool: get_data_source_statistics ---
   mcpServer.registerTool(

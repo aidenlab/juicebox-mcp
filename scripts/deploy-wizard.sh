@@ -290,6 +290,10 @@ else
   say "Generating 32 random bytes and storing them; nobody needs to see the value."
   openssl rand -hex 32 | wrangler secret put SESSION_HMAC_SECRET
 fi
+say "Optional secret: ENCODE_API_KEY, the key for the ENCODE clone (ADR-0011). This wizard never"
+say "generates or sets it. If you hold one, in packages/server:"
+step "npx wrangler secret put ENCODE_API_KEY --env $DEPLOY_ENV"
+say "Without it the clone is off and the ENCODE tools search the portal only."
 pause
 
 # ──────────────────────────────────────────────────────────────────────────
