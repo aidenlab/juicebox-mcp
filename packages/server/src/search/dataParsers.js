@@ -18,7 +18,8 @@ const dataCache = new Map();
 async function fetchText(url) {
   const response = await fetch(url, {
     headers: {
-      'User-Agent': 'Mozilla/5.0 (compatible; Juicebox-MCP/1.0)'
+      // Not a browser's: the ENCODE portal's WAF answers a "Mozilla/5.0" User-Agent with a CAPTCHA (encodePortal.js).
+      'User-Agent': 'Juicebox-MCP/1.0'
     }
   });
   if (!response.ok) {

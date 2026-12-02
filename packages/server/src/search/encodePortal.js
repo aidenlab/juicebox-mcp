@@ -2,9 +2,11 @@
  * ENCODE portal client: live search of https://www.encodeproject.org, as opposed
  * to the curated igv-data catalogs in catalogs.js. It is the fallback of the ENCODE clone
  * (encodeClone.js, ADR-0011), which the tools ask first when it is configured. Portal facts (ticket 24,
- * 2026-09-29; probes in .scratch/v2/encode-probes/):
- * - AWS WAF in front: any explicit User-Agent is answered in <300 ms; a spoofed
- *   browser UA gets 502 (bot filter, not an outage); no UA hangs until timeout.
+ * 2026-09-29; probes in .scratch/v2/encode-probes/; the User-Agent fact measured again with curl on 2026-12-01):
+ * - AWS WAF in front. A User-Agent that starts "Mozilla/5.0" (a real browser's, or ours when it
+ *   was "Mozilla/5.0 (compatible; Juicebox-MCP/1.0)") is answered 405 with an HTML CAPTCHA page
+ *   and the header `x-amzn-waf-action: captcha`. "Juicebox-MCP/1.0", "curl/8" and curl's default
+ *   are answered 200 with JSON in about 0.5 s. No User-Agent header at all is answered 403.
  * - Zero hits = HTTP 404 with a normal JSON body (total 0).
  * - `field=` selects properties, dotted names embed (files.href); a repeated
  *   filter key means OR.
@@ -17,7 +19,7 @@
  */
 
 export const ENCODE_ORIGIN = 'https://www.encodeproject.org';
-const USER_AGENT = 'Mozilla/5.0 (compatible; Juicebox-MCP/1.0)';
+const USER_AGENT = 'Juicebox-MCP/1.0';
 export const HIC_ASSAYS = ['intact Hi-C', 'in situ Hi-C', 'Hi-C', 'dilution Hi-C'];
 export const CLASSIFICATIONS = ['tissue', 'cell line', 'primary cell', 'in vitro differentiated cells'];
 
@@ -41,7 +43,11 @@ export async function encodeSearch({ type = 'Experiment', searchTerm, filters = 
     signal: AbortSignal.timeout(25000)
   });
   const body = response.status === 200 || response.status === 404 ? await response.json().catch(() => null) : null;
-  if (!body) throw new Error(`ENCODE portal answered ${response.status} for ${url}`);
+  if (!body) {
+    // The WAF names what it did, so a change in its rules is read from the message alone.
+    const waf = response.headers.get('x-amzn-waf-action');
+    throw new Error(`ENCODE portal answered ${response.status}${waf ? ` (WAF ${waf})` : ''} for ${url}`);
+  }
 
   return {
     total: body.total ?? 0,
@@ -161,5 +167,5 @@ export function formatEncodeSearch({ total, hits, facets, url }, { type }) {
     return `- ${parts.join(' — ')}\n  ${link}`;
   };
   const facetText = facets.slice(0, 8).map((f) => `${f.title ?? f.field}: ${f.terms.slice(0, 8).map((t) => `${t.term} (${t.count})`).join(', ')}`).join('\n');
-  return `${hits.length} of ${total} ${type} hits on the ENCODE portal\n${url}\n\n${hits.map(summarise).join('\n') || '(none)'}\n\nFacets (narrow with filters):\n${facetText}`;
+  return `${hits.length} of ${total} ${type} hits on the ENCODE portal\n${url ? `${url}\n` : ''}\n${hits.map(summarise).join('\n') || '(none)'}\n\nFacets (narrow with filters):\n${facetText}`;
 }

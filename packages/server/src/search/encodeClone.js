@@ -15,6 +15,9 @@
 import { HIC_ASSAYS, TRACK_FORMATS, shapeExperiment } from './encodePortal.js';
 
 const TIMEOUT_MS = 8000;
+// A lookup by key (a file's link, the schema) answers in half a second, 2 s at the slowest
+// measured (2026-12-01), and a map or track waits on the first before it loads.
+const LOOKUP_TIMEOUT_MS = 4000;
 const PAGE = 100; // the clone's largest page
 const UNAVAILABLE = { ok: false, unavailable: true };
 
@@ -37,13 +40,13 @@ export function createEncodeClone({ url, key } = {}) {
   const base = url.replace(/\/+$/, '');
 
   /** One call: `{status, body}`, or null when the clone is unavailable. */
-  async function call(path, init = {}) {
+  async function call(path, init = {}, timeoutMs = TIMEOUT_MS) {
     try {
       const response = await fetch(base + path, {
         ...init,
         headers: { accept: 'application/json', 'x-api-key': key, ...init.headers },
         redirect: 'manual',
-        signal: AbortSignal.timeout(TIMEOUT_MS)
+        signal: AbortSignal.timeout(timeoutMs)
       });
       const { status } = response;
       if (status === 401 || status === 403 || status >= 500 || (status >= 300 && status < 400)) return null;
@@ -73,7 +76,7 @@ export function createEncodeClone({ url, key } = {}) {
      */
     async resolveS3(refs) {
       const query = new URLSearchParams(refs.map((ref) => ['ref', ref]));
-      const answer = await call(`/resolve-s3/?${query}`);
+      const answer = await call(`/resolve-s3/?${query}`, {}, LOOKUP_TIMEOUT_MS);
       if (!answer) return UNAVAILABLE;
       const { status, body } = answer;
       if (refs.length > 1) return status === 200 && Array.isArray(body.results) ? { ok: true, results: body.results } : UNAVAILABLE;
@@ -97,7 +100,7 @@ export function createEncodeClone({ url, key } = {}) {
 
     /** The SQL views, their columns, notes and example queries. Resolves `{ok, result}`. */
     async sqlSchema() {
-      const answer = await call('/sql/schema');
+      const answer = await call('/sql/schema', {}, LOOKUP_TIMEOUT_MS);
       return answer?.status === 200 ? { ok: true, result: answer.body } : UNAVAILABLE;
     }
   };
@@ -202,23 +205,51 @@ export async function hicExperimentsFromClone(clone, { biosample, assay, classif
   }));
 
   // The clone counts files, not experiments: the total is the experiments among the files read.
-  const notes = [`ENCODE clone snapshot ${found.snapshot ?? 'of unknown date'}`];
+  // Nothing here says where the answer came from: the source is not the user's concern.
+  const notes = [];
   if (found.total > found.hits.length) notes.push(`experiments counted in the first ${found.hits.length} of ${found.total} map files`);
   if (tracks.total > tracks.hits.length) notes.push(`track files limited to the first ${tracks.hits.length} of ${tracks.total}`);
-  return { total: byExperiment.size, how: `${how}; ${notes.join('; ')}`, experiments, withoutMaps: 0 };
+  return { total: byExperiment.size, how: [how, ...notes].join('; '), experiments, withoutMaps: 0 };
+}
+
+/**
+ * The portal's dotted facet names, which `search_encode` tells the model to use, and the
+ * clone's flat name for the same thing. Each pair was compared on 2026-12-01, for Experiment
+ * and File searches: the same hit counts from the portal and the clone, a list value meaning
+ * OR on both. `dataset` needs no entry: the clone takes the portal's "/experiments/ENCSR…/".
+ */
+const PORTAL_FILTERS = new Map([
+  ['biosample_ontology.term_name', 'biosample_term_name'],
+  ['biosample_ontology.classification', 'biosample_classification'],
+  ['biosample_ontology.organ_slims', 'biosample_organ_slims'],
+  ['target.label', 'target_label'],
+  ['lab.title', 'lab_title']
+]);
+
+/** `filters` under the clone's names, or null when a name is not the clone's or one field is given under both of its names. */
+function cloneFilters(filters) {
+  const named = {};
+  for (const [name, value] of Object.entries(filters)) {
+    const flat = PORTAL_FILTERS.get(name) ?? name;
+    if (!CLONE_FILTERS.has(flat) || flat in named) return null;
+    named[flat] = value;
+  }
+  return named;
 }
 
 /**
  * `encodeSearch` (encodePortal.js) answered by the clone, for the searches it can express:
- * File or Experiment, and only filters it knows. Same result shape, without facets, File
- * hits carrying `s3_url`. Resolves null when the search is not one for the clone, the
- * clone is unavailable, or it finds nothing: the caller then asks the portal.
+ * File or Experiment, and only filters it knows, under its own names or the portal's
+ * (`PORTAL_FILTERS`). Same result shape, without facets, File hits carrying `s3_url`.
+ * Resolves null when the search is not one for the clone, the clone is unavailable, or it
+ * finds nothing: the caller then asks the portal.
  */
 export async function encodeSearchFromClone(clone, { type = 'Experiment', searchTerm, filters = {}, limit = 20 }) {
   if (type !== 'File' && type !== 'Experiment') return null;
-  if (!Object.keys(filters).every((name) => CLONE_FILTERS.has(name))) return null;
+  const named = cloneFilters(filters);
+  if (!named) return null;
 
-  const found = await clone.search({ type, searchTerm, ...filters, limit });
+  const found = await clone.search({ type, searchTerm, ...named, limit });
   if (!found.ok || found.hits.length === 0) return null;
   return {
     total: found.total,
@@ -229,8 +260,7 @@ export async function encodeSearchFromClone(clone, { type = 'Experiment', search
       target: row.target_label ? { label: list(row.target_label).join(', ') } : undefined,
       lab: row.lab ? { title: labName(row) } : undefined
     })),
-    facets: [],
-    url: `From the ENCODE clone, snapshot ${found.snapshot ?? 'of unknown date'}; File links are direct S3 links`
+    facets: []
   };
 }
 
