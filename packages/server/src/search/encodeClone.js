@@ -15,6 +15,9 @@
 import { HIC_ASSAYS, TRACK_FORMATS, shapeExperiment } from './encodePortal.js';
 
 const TIMEOUT_MS = 8000;
+// A lookup by key (a file's link, the schema) answers in half a second, 2 s at the slowest
+// measured (2026-12-01), and a map or track waits on the first before it loads.
+const LOOKUP_TIMEOUT_MS = 4000;
 const PAGE = 100; // the clone's largest page
 const UNAVAILABLE = { ok: false, unavailable: true };
 
@@ -37,13 +40,13 @@ export function createEncodeClone({ url, key } = {}) {
   const base = url.replace(/\/+$/, '');
 
   /** One call: `{status, body}`, or null when the clone is unavailable. */
-  async function call(path, init = {}) {
+  async function call(path, init = {}, timeoutMs = TIMEOUT_MS) {
     try {
       const response = await fetch(base + path, {
         ...init,
         headers: { accept: 'application/json', 'x-api-key': key, ...init.headers },
         redirect: 'manual',
-        signal: AbortSignal.timeout(TIMEOUT_MS)
+        signal: AbortSignal.timeout(timeoutMs)
       });
       const { status } = response;
       if (status === 401 || status === 403 || status >= 500 || (status >= 300 && status < 400)) return null;
@@ -73,7 +76,7 @@ export function createEncodeClone({ url, key } = {}) {
      */
     async resolveS3(refs) {
       const query = new URLSearchParams(refs.map((ref) => ['ref', ref]));
-      const answer = await call(`/resolve-s3/?${query}`);
+      const answer = await call(`/resolve-s3/?${query}`, {}, LOOKUP_TIMEOUT_MS);
       if (!answer) return UNAVAILABLE;
       const { status, body } = answer;
       if (refs.length > 1) return status === 200 && Array.isArray(body.results) ? { ok: true, results: body.results } : UNAVAILABLE;
@@ -97,7 +100,7 @@ export function createEncodeClone({ url, key } = {}) {
 
     /** The SQL views, their columns, notes and example queries. Resolves `{ok, result}`. */
     async sqlSchema() {
-      const answer = await call('/sql/schema');
+      const answer = await call('/sql/schema', {}, LOOKUP_TIMEOUT_MS);
       return answer?.status === 200 ? { ok: true, result: answer.body } : UNAVAILABLE;
     }
   };
