@@ -1,7 +1,7 @@
 name: Test
 
 # Runs the whole vitest suite (remote in Node, server inside workerd) on every push and pull
-# request. package-lock.json is gitignored, so this installs from package.json ranges.
+# request, installing exactly what package-lock.json records.
 
 on:
   push:
@@ -18,5 +18,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install
+      - run: npm ci
       - run: npm run test:run

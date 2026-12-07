@@ -12,7 +12,6 @@ node_modules
 /dev/private/
 /dev/Figure_S20_geo.json
 /dev/issue_360.html
-/package-lock.json
 dist/
 
 # Environment variables (for local testing)
