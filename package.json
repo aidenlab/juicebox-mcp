@@ -30,7 +30,7 @@
     "dev:server": "npm run dev --workspace packages/server"
   },
   "devDependencies": {
-    "jsdom": "^30.1.1",
-    "vitest": "^4.0.15"
+    "jsdom": "^30.1.3",
+    "vitest": "^4.1.12"
   }
 }
