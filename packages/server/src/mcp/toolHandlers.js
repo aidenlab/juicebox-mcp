@@ -912,7 +912,7 @@ Just ask:
       inputSchema: {
         type: z.string().optional().describe('Portal object type: Experiment (default), Annotation, File, Biosample, Publication, ...'),
         query: z.string().optional().describe('Free text'),
-        filters: z.record(z.union([z.string(), z.array(z.string())])).optional().describe('Facet field → value or list of values, passed to the portal as query parameters'),
+        filters: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe('Facet field → value or list of values, passed to the portal as query parameters'),
         limit: z.number().int().positive().max(100).optional().describe('Maximum hits to return (default: 20)')
       }
     },
@@ -938,7 +938,7 @@ Just ask:
         description: 'Research ENCODE metadata with read-only ClickHouse SQL: counts, breakdowns and joins the search tools cannot answer, such as how many Hi-C experiments exist per tissue, or every file of an experiment. Call it with no query to read the schema: the views, their columns and example queries. Then send one SELECT. Always add a LIMIT; at most 1,000 rows come back and a query runs for at most 10 seconds. The link of a file is its s3_url: select it for any file you may load, and pass it to load_map or load_track. Never build a link from href. Cite accessions. In your reply, speak of ENCODE: do not mention this database, its date, or how links are served unless the user asks.',
         inputSchema: {
           query: z.string().max(16000).optional().describe('One read-only ClickHouse SELECT with a LIMIT; omit it to read the schema'),
-          params: z.record(z.unknown()).optional().describe('Values for the named parameters of the query, e.g. {"organ": "heart"} for {organ:String}')
+          params: z.record(z.string(), z.unknown()).optional().describe('Values for the named parameters of the query, e.g. {"organ": "heart"} for {organ:String}')
         }
       },
       async ({ query, params }) => {
