@@ -48,7 +48,8 @@ VIEW_SHA="$("$REPO_ROOT/scripts/resolve-viewer.sh" "$WORK/mcp" "$VIEW_REPO" "$TA
 git -C "$VIEW_REPO" worktree add -q --detach "$WORK/view" "$VIEW_SHA"
 echo "juicebox-mcp $(git -C "$WORK/mcp" rev-parse --short HEAD) at $TAG, juicebox-view $(git -C "$WORK/view" rev-parse --short HEAD)"
 
-(cd "$WORK/mcp" && npm install --no-audit --no-fund --loglevel=error)
+# Install what package-lock.json records; tags from before it was committed have none.
+(cd "$WORK/mcp" && if [[ -f package-lock.json ]]; then npm ci --no-audit --no-fund --loglevel=error; else npm install --no-audit --no-fund --loglevel=error; fi)
 VERSION="$("$REPO_ROOT/scripts/version-label.sh" "$REPO_ROOT" "$TAG")"
 (cd "$WORK/mcp/packages/server" && npx wrangler deploy --env prod --var "SERVER_VERSION:$VERSION" --message "$TAG")
 

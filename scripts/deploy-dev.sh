@@ -48,7 +48,8 @@ if [[ "$WORKER" != 0 ]]; then
   VERSION="$("$REPO_ROOT/scripts/version-label.sh" "$REPO_ROOT" "$MCP_REF")"
   git -C "$REPO_ROOT" worktree add -q --detach "$WORK/mcp" "$MCP_REF"
   echo "juicebox-mcp $VERSION"
-  (cd "$WORK/mcp" && npm install --no-audit --no-fund --loglevel=error)
+  # Install what package-lock.json records; tags from before it was committed have none.
+  (cd "$WORK/mcp" && if [[ -f package-lock.json ]]; then npm ci --no-audit --no-fund --loglevel=error; else npm install --no-audit --no-fund --loglevel=error; fi)
   (cd "$WORK/mcp/packages/server" && npx wrangler deploy --env "$WRANGLER_ENV" \
     --var "SERVER_VERSION:$VERSION" --message "test: page $PAGE_REF, mcp $VERSION")
   "$REPO_ROOT/scripts/check-version.sh" "$MCP_URL" --worker "$VERSION"
