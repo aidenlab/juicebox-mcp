@@ -61,7 +61,8 @@ Someone has to do this once, ever. From `packages/server`:
      npx wrangler pages project create juicebox-view-dev --production-branch main --force
    ```
    (`--production-branch` is a setting every Cloudflare Pages project needs; this is still the
-   dev project.)
+   dev project. Keep `--force`: without it, wrangler 4.15x creates a Worker named
+   `juicebox-view-dev` instead of a Pages project, and the deploy still fails.)
 2. Deploy, as in step 2: `scripts/deploy-dev.sh <path to juicebox-view>` (from the repo root).
 3. Set the MCP server's secret (ask a maintainer for the value):
    ```bash

@@ -19,7 +19,8 @@
 #
 # Once, before the first release (from packages/server):
 #   CLOUDFLARE_ACCOUNT_ID=1eadb18bb8557fd1bd06b1d0310a902e \
-#     npx wrangler pages project create juicebox-view --production-branch main
+#     npx wrangler pages project create juicebox-view --production-branch main --force
+# (keep --force: without it, wrangler 4.15x creates a Worker named juicebox-view, not a Pages project)
 # and after it, the Worker's secret (or DEPLOY_ENV=view-prod scripts/deploy-wizard.sh):
 #   npx wrangler secret put SESSION_HMAC_SECRET --env view-prod
 set -euo pipefail
