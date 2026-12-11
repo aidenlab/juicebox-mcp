@@ -75,6 +75,8 @@ Once joined, the room's state wins: if another page is in the room, or the room 
 session, this page is replaced by it. A page that restored a snapshot link (`?session=`) before
 attaching therefore only seeds an empty room. After that the page saves its session to the
 room (checked every 10 s, sent only when it changed), so a later joiner catches up even when no other page is open.
+A page that has shown no map saves nothing; one whose maps were unloaded saves that, so a later
+joiner does not get them back.
 
 ### Panels
 
@@ -83,7 +85,8 @@ a map name that only one panel shows, or `"all"`. Omitted, it means the only pan
 open and fails, listing the panels, when several are. A panel command's ack names the panel it
 acted on in `result`, one line per panel for `"all"`. `loadMap {panel: "new"}` opens a browser with
 `hic.createBrowser(container, …)`; `closePanel` removes one (never the last) with `hic.deleteBrowser(browser)`, or
-`browser.registry.delete(browser)` on a juicebox.js without that export (4.7.0); `getPanelList`
+`browser.registry.delete(browser)` on a juicebox.js without that export (4.7.0); `unloadMap` empties one,
+the last included, with `browser.reset()`, leaving it open with no map; `getPanelList`
 answers the list of panels and whether the Juicebox Panel Controls are shown.
 
 Sync events are kept per panel too: every panel is followed, each event carries `panel`, the

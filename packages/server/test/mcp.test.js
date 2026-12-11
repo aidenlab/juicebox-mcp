@@ -186,6 +186,7 @@ describe('command tools: what the page receives (ticket 36)', () => {
     { tool: 'load_map', label: 'replacing panel 2',
       args: { url: URL_A, panel: 2 }, sent: { type: 'loadMap', url: URL_A, panel: 2 }, text: `Loading map from ${URL_A}` },
     { tool: 'close_panel', args: { panel: 2 }, sent: { type: 'closePanel', panel: 2 }, text: 'Closing panel' },
+    { tool: 'unload_map', args: { panel: 2 }, sent: { type: 'unloadMap', panel: 2 }, text: 'Unloading map' },
     { tool: 'load_control_map',
       args: { url: URL_A, name: 'ctl', normalization: 'VC', panel: 1 },
       sent: { type: 'loadControlMap', url: URL_A, name: 'ctl', normalization: 'VC', panel: 1 },
@@ -411,6 +412,7 @@ describe('toolCall notice', () => {
     ['set_track_log_scale', { track: 'genes', enabled: true }, CommandType.SET_TRACK_LOG_SCALE],
     ['goto_locus', { locus: 'chr1' }, CommandType.GOTO_LOCUS],
     ['close_panel', { panel: 2 }, CommandType.CLOSE_PANEL],
+    ['unload_map', { panel: 2 }, CommandType.UNLOAD_MAP],
     ['show_panel_controls', { show: false }, CommandType.SET_PANEL_CONTROLS_VISIBLE],
   ];
 
@@ -673,6 +675,7 @@ describe('panels (ADR-0007)', () => {
     ['load_map', { url: 'https://example.org/a.hic' }],
     ['load_control_map', { url: 'https://example.org/b.hic' }],
     ['close_panel', {}],
+    ['unload_map', {}],
     ['zoom_in', {}],
     ['zoom_out', {}],
     ['set_map_foreground_color', { color: '#ff0000' }],
@@ -727,6 +730,22 @@ describe('panels (ADR-0007)', () => {
 
     expect(command).toEqual({ type: CommandType.CLOSE_PANEL, panel: 'heart', requestId: expect.any(String) });
     expect(text(result)).toBe('Closing panel\nclosed panel 1 (heart, mm10); remaining: 1 (colon, GRCh38)');
+  });
+
+  it('unload_map sends unloadMap {panel} and answers with what the page emptied', async () => {
+    const { command, result } = await commandFor('unload_map', { panel: 'heart' },
+      'unloaded heart from panel 1; panels: 1 (no map) | 2 (colon, GRCh38)');
+
+    expect(command).toEqual({ type: CommandType.UNLOAD_MAP, panel: 'heart', requestId: expect.any(String) });
+    expect(text(result)).toBe('Unloading map\nunloaded heart from panel 1; panels: 1 (no map) | 2 (colon, GRCh38)');
+    expect(result.isError).toBeUndefined();
+  });
+
+  it('unload_map on a panel with no map answers that, not as an error', async () => {
+    const { result } = await commandFor('unload_map', {}, 'panel 1 has no map; nothing to unload');
+
+    expect(text(result)).toBe('Unloading map\npanel 1 has no map; nothing to unload');
+    expect(result.isError).toBeUndefined();
   });
 
   it('a page error (e.g. panel omitted with two open) comes back as the tool error', async () => {

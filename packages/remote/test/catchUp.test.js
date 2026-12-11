@@ -146,6 +146,17 @@ describe('saved session: the page saves its compressed session when it changed',
     expect(savesOf(socket)).toEqual([]);
   });
 
+  it('a page whose maps were unloaded saves that, so a late joiner does not get them back', async () => {
+    const hic = fakeHic();
+    const { socket } = await joined(hic);
+    socket.receive({ type: 'peerSessionData', error: 'No session available' });
+    await settle();
+    socket.receive({ type: 'unloadMap', requestId: 'u1' });
+    await settle();
+    vi.advanceTimersByTime(10_000);
+    expect(savesOf(socket)).toEqual([compress(pageSession), compress({ browsers: [] })]);
+  });
+
   it('nothing is saved until the page is back in the room; a change made meanwhile is saved then', async () => {
     const hic = fakeHic();
     const { socket } = await joined(hic);

@@ -124,6 +124,7 @@ describe('panels: which panel a command acts on', () => {
     ['loadMap', { url: 'https://maps.example/a.hic' }],
     ['loadControlMap', { url: 'https://maps.example/b.hic' }],
     ['closePanel', {}],
+    ['unloadMap', {}],
     ['getTrackList', {}],
   ])('%s omitted with two panels open lists the panels without "all", which it does not take', async (type, args) => {
     const send = await joinedWith(fakeHic({ panels: [HEART, COLON] }));
@@ -135,6 +136,7 @@ describe('panels: which panel a command acts on', () => {
     ['loadMap', 'load_map', { url: 'https://maps.example/a.hic' }],
     ['loadControlMap', 'load_control_map', { url: 'https://maps.example/b.hic' }],
     ['closePanel', 'close_panel', {}],
+    ['unloadMap', 'unload_map', {}],
     ['getTrackList', 'list_tracks', {}],
   ])('%s refuses "all"', async (type, tool, args) => {
     const send = await joinedWith(fakeHic({ panels: [HEART, COLON] }));
@@ -303,6 +305,69 @@ describe('panels: closePanel', () => {
     expect(await send({ type: 'closePanel', panel: 1 })).toEqual({ ok: false, error: 'cannot close the last panel' });
     expect(hic.browsers[0].registry.delete).not.toHaveBeenCalled();
     expect(hic.getAllBrowsers()).toHaveLength(1);
+  });
+});
+
+describe('panels: unloadMap', () => {
+  it('with one panel, resets it: the panel stays open with no map, control map or tracks', async () => {
+    const hic = fakeHic({ panels: [HEART] });
+    const heart = hic.browsers[0];
+    heart.controlDataset = { name: 'heart control' };
+    heart.trackPairs = [fakeTrackPair('genes')];
+    heart.tracks2D = [{ name: 'loops', config: {} }];
+    const send = await joinedWith(hic);
+
+    const ack = await send({ type: 'unloadMap' });
+
+    expect(heart.reset).toHaveBeenCalledOnce();
+    expect(ack).toEqual({ ok: true, result: 'unloaded heart from panel 1; panels: 1 (no map)' });
+    const { result } = await send({ type: 'getPanelList' });
+    expect(result.panels).toEqual([
+      { panel: 1, current: true, map: null, genome: null, controlMap: null, tracks: 0, locus: null },
+    ]);
+  });
+
+  it('with several panels, empties only the addressed one', async () => {
+    const hic = fakeHic({ panels: [HEART, COLON, LIVER] });
+    const [heart, colon, liver] = hic.browsers;
+    const send = await joinedWith(hic);
+
+    const ack = await send({ type: 'unloadMap', panel: 'colon' });
+
+    expect(colon.reset).toHaveBeenCalledOnce();
+    expect(heart.reset).not.toHaveBeenCalled();
+    expect(liver.reset).not.toHaveBeenCalled();
+    expect(ack).toEqual({ ok: true, result: 'unloaded colon from panel 2; panels: 1 (heart, mm10) | 2 (no map) | 3 (liver, mm10)' });
+  });
+
+  it('a panel with no map has nothing to unload, and that is not an error', async () => {
+    const hic = fakeHic({ panels: [HEART, null] });
+    const send = await joinedWith(hic);
+
+    const ack = await send({ type: 'unloadMap', panel: 2 });
+
+    expect(hic.browsers[1].reset).not.toHaveBeenCalled();
+    expect(ack).toEqual({ ok: true, result: 'panel 2 has no map; nothing to unload' });
+  });
+
+  it('a map loads into an emptied panel as into a fresh one', async () => {
+    const hic = fakeHic({ panels: [HEART] });
+    const send = await joinedWith(hic);
+    await send({ type: 'unloadMap' });
+
+    const ack = await send({ type: 'loadMap', url: 'https://maps.example/liver.hic', name: 'liver' });
+
+    expect(ack).toEqual({ ok: true, result: 'loaded liver into panel 1 of 1 (liver, mm10)' });
+  });
+
+  it('sends no sync event: every page in the room gets the command', async () => {
+    const hic = fakeHic({ panels: [HEART] });
+    const send = await joinedWith(hic);
+
+    await send({ type: 'unloadMap' });
+    vi.advanceTimersByTime(1000);
+
+    expect(FakeSocket.instances.at(-1).sent.filter((m) => m.type === 'syncEvent')).toEqual([]);
   });
 });
 
