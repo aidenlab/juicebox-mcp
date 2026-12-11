@@ -149,6 +149,14 @@ const COMMAND_TOOLS = [
     text: 'Closing panel'
   },
   {
+    name: 'unload_map',
+    title: 'Unload Map',
+    description: 'Take the contact map off one panel, with its control map and tracks, and leave the panel open and empty, as the page first opens; list_panels then shows it with no map, and load_map can fill it again. Unlike close_panel this works on the last panel too. A panel with no map has nothing to unload, which is not an error.',
+    inputSchema: { panel: onePanelSchema },
+    type: CommandType.UNLOAD_MAP,
+    text: 'Unloading map'
+  },
+  {
     name: 'load_control_map',
     title: 'Load Control Map',
     description: 'Load a control map (.hic file) for comparison',

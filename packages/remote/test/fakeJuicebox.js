@@ -11,7 +11,7 @@ import { deflateRawSync } from 'node:zlib';
  *   getAllBrowsers, setCurrentBrowser, createBrowser, deleteBrowser (absent with
  *   `deleteBrowser: false`), restoreSession, toJSON, compressedSession,
  *   setNavbarVisible, isNavbarVisible (juicebox.js 4.12.0; absent with `navbar: false`).
- * browser: config, registry.delete, dataset, controlDataset, state {chr1, getLocus},
+ * browser: config, registry.delete, reset, dataset, controlDataset, state {chr1, getLocus},
  *   coordinator.addCallback, getSyncState, syncState, parseGotoInput, zoomAndCenter,
  *   loadHicFile, loadHicControlFile, setNormalization, getDisplayMode, setDisplayMode,
  *   colorScale / getColorScale {getThreshold, getColorComponents, setColorComponents},
@@ -225,6 +225,10 @@ function fakeBrowser(bus, { entry, config = { width: 640, height: 480 }, registr
       browser.displayMode = mode;
       await render();
       coordinator.fire('onDisplayModeChange', { mode });
+    }),
+    // As juicebox.js's: rebuilt in place, the same object in the same slot, as the page first opens.
+    reset: vi.fn(() => {
+      Object.assign(browser, { dataset: undefined, controlDataset: undefined, trackPairs: [], tracks2D: [], displayMode: 'A' });
     }),
     loadHicFile: vi.fn(async ({ url, name }) => {
       await tick();

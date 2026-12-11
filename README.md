@@ -36,7 +36,7 @@ Then ask for the Juicebox link. `get_juicebox_url` returns a join link (`https:/
 
 ## Tools
 
-A page can hold several panels (juicebox.js viewers side by side), numbered 1, 2, … from the left. Every tool marked *panel* takes `panel`: that position, a map name that is unique among the panels, or `"all"` (not on `load_map`, `load_control_map`, `list_tracks`, `close_panel`). With one panel open it may be omitted; with several it is required, and the error lists the panels ([ADR-0007](docs/adr/0007-panels-addressed-by-position.md)).
+A page can hold several panels (juicebox.js viewers side by side), numbered 1, 2, … from the left. Every tool marked *panel* takes `panel`: that position, a map name that is unique among the panels, or `"all"` (not on `load_map`, `load_control_map`, `list_tracks`, `close_panel`, `unload_map`). With one panel open it may be omitted; with several it is required, and the error lists the panels ([ADR-0007](docs/adr/0007-panels-addressed-by-position.md)).
 
 | Tool | Does | panel |
 |---|---|---|
@@ -44,6 +44,7 @@ A page can hold several panels (juicebox.js viewers side by side), numbered 1, 2
 | `load_map` | load a `.hic` map; `panel: "new"` opens it in a new panel beside the others | new, one |
 | `load_control_map` | load a control map (display mode AOB) | one |
 | `close_panel` | close a panel; the ones to its right move left; never the last | one |
+| `unload_map` | take the map, its control map and tracks off a panel, leaving it open and empty (the last panel too) | one |
 | `list_panels` | the panels left to right: map, genome, control map, track count, locus; whether the Juicebox Panel Controls are shown | |
 | `show_panel_controls` | hide or show the Juicebox Panel Controls on every panel of the page (`show: true\|false`) | |
 | `goto_locus`, `zoom_in`, `zoom_out` | navigate | yes |

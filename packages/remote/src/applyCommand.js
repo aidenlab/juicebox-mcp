@@ -63,6 +63,17 @@ const appliers = {
     return `closed ${closed}; remaining: ${panelList(hic)}`;
   },
 
+  // The panel stays open, empty as the page first opens: juicebox.js's reset rebuilds the browser
+  // in place, its map, control map and tracks gone. Not "all": one map at a time (issue #41).
+  [CommandType.UNLOAD_MAP]: async ({ panel }, { hic }) => {
+    const browser = resolvePanel(hic, panel, 'unload_map');
+    const position = positionOf(hic, browser);
+    if (!browser.dataset) return `panel ${position} has no map; nothing to unload`;
+    const { name } = browser.dataset;
+    browser.reset();
+    return `unloaded ${name} from panel ${position}; panels: ${panelList(hic)}`;
+  },
+
   [CommandType.LOAD_SESSION]: async ({ sessionData }, { hic, container }) => {
     await hic.restoreSession(container, sessionData);
   },

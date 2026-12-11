@@ -140,6 +140,7 @@ too; the command applier keeps only tool semantics and result lines.
 | `loadMap {url,name,normalization,locus,panel}` | one, or `"new"` | `browser.loadHicFile(config)`; `"new"`: `hic.createBrowser(container, {width,height})` + `hic.setCurrentBrowser` first; with a locus, `parseGotoInput(locus)` again after the load (juicebox.js adopts a compatible peer's view); result `loaded X into panel N of M (map, genome)` |
 | `loadControlMap {…,panel}` | one | `browser.loadHicControlFile(config)`; then `setDisplayMode('AOB')` if both maps present |
 | `closePanel {panel}` | one | `browser.registry.delete(browser)` (what juicebox.js's `deleteBrowser` does; 4.7.0 does not export it); refused for the last panel; result names the remaining panels |
+| `unloadMap {panel}` | one | `browser.reset()`: the panel stays open, empty as the page first opens (no map, control map or tracks); a panel with no map is ok with "nothing to unload"; result names the panels |
 | `loadSession {session}` | — | `hic.restoreSession(container, session)` |
 | `gotoLocus {locus,panel}` | one or all | `browser.parseGotoInput(locus)` (§4) |
 | `zoomIn` / `zoomOut {panel}` | one or all | `browser.zoomAndCenter(±1, cx, cy)` |

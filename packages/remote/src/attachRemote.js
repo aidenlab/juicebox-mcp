@@ -153,7 +153,10 @@ export function attachRemote({ hic, container, url, room, onStatus, onToolCall, 
   }
 
   function saveSession() {
-    if (!inRoom || !hic.getCurrentBrowser()?.dataset) return; // a page with no map has nothing to save
+    if (!inRoom) return;
+    // A page that has shown no map has nothing to save; one whose maps were unloaded saves that,
+    // or a late joiner would get them back from the room (issue #41).
+    if (lastSaved === undefined && !hic.getAllBrowsers().some((b) => b.dataset)) return;
     const compressedSession = hic.compressedSession();
     if (compressedSession === lastSaved) return;
     if (client.send({ type: MessageType.SAVE_SESSION, compressedSession })) lastSaved = compressedSession;
